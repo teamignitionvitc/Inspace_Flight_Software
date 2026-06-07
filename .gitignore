@@ -1,0 +1,19 @@
+# CMake and Build artifacts
+build/
+CMakeCache.txt
+CMakeFiles/
+Makefile
+cmake_install.cmake
+
+# Pico SDK generated firmware files
+*.elf
+*.bin
+*.uf2
+*.hex
+*.map
+*.dis
+
+# Editor and OS files
+.vscode/
+.idea/
+.DS_Store
