@@ -15,9 +15,12 @@
 #include "hardware/watchdog.h"
 #include <stdio.h>
 
+#include "drivers/actuators/rgb_led.h"
+
 // Shared sensor data structure
 static sensor_data_t sensor_data;
 static uint16_t packet_seq_num = 0;
+static bool led_toggle = false;
 
 // Task Declarations
 static void task_flight_critical(void);
@@ -166,9 +169,50 @@ static void task_flight_critical(void) {
 }
 
 static void task_health_and_commands(void) {
-    // 1. Blink RP2040-Zero status LED
-    hal_gpio_toggle(PIN_STATUS_LED);
+    // 1. Update Onboard RGB LED based on Flight State & Sensor Health
+    flight_state_t state = state_machine_get_state();
+    led_toggle = !led_toggle;
     
+    if (state == STATE_BOOT) {
+        rgb_led_set_color(0, 0, 128); // Solid Blue (Booting)
+    } 
+    else if (state == STATE_PAD_IDLE) {
+        bool sensor_error = (!sensor_data.bmp390_ok || !sensor_data.bno055_ok);
+        bool armed = state_machine_is_armed();
+        
+        if (sensor_error) {
+            // Flash Red (Critical Sensor Init Failure)
+            if (led_toggle) rgb_led_set_color(128, 0, 0);
+            else rgb_led_set_color(0, 0, 0);
+        } else if (armed) {
+            // Flash Green (Armed & Ready)
+            if (led_toggle) rgb_led_set_color(0, 128, 0);
+            else rgb_led_set_color(0, 0, 0);
+        } else if (!sensor_data.gps_ok) {
+            // Solid Yellow (Pad Idle - No GPS fix, degraded mode warning)
+            rgb_led_set_color(128, 64, 0);
+        } else {
+            // Solid Green (Pad Idle - All OK & GPS Fixed)
+            rgb_led_set_color(0, 128, 0);
+        }
+    } 
+    else if (state == STATE_POWERED_ASCENT || state == STATE_COAST) {
+        // Flash Purple fast (Flight mode)
+        if (led_toggle) rgb_led_set_color(128, 0, 128);
+        else rgb_led_set_color(0, 0, 0);
+    } 
+    else if (state == STATE_APOGEE_DETECTED || state == STATE_PAYLOAD_SEPARATION || state == STATE_DESCENT) {
+        // Flash Cyan (Descent / Recovery active)
+        if (led_toggle) rgb_led_set_color(0, 128, 128);
+        else rgb_led_set_color(0, 0, 0);
+    } 
+    else if (state == STATE_LANDED) {
+        rgb_led_set_color(128, 32, 0); // Solid Orange (Landed)
+    } 
+    else if (state == STATE_SAFE) {
+        rgb_led_set_color(128, 128, 128); // Solid White (Safe mode)
+    }
+
     // 2. Read and process ground commands
     process_commands();
 }
@@ -183,9 +227,9 @@ int main(void) {
     printf("IGNITIA FLIGHT COMPUTER INITIALIZING...\n");
     printf("=========================================\n");
     
-    // 2. Initialize GPIO pin for LED blink
-    hal_gpio_init(PIN_STATUS_LED, true);
-    hal_gpio_write(PIN_STATUS_LED, true);
+    // 2. Initialize Onboard RGB LED
+    rgb_led_init();
+    rgb_led_set_color(0, 0, 128); // Start in Boot state (Blue)
     
     // 3. Initialize cooperative inter-core channels
     ipc_init();
