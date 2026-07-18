@@ -1,38 +1,47 @@
 #ifndef BOARD_CONFIG_H
 #define BOARD_CONFIG_H
 
-// ---------------------------------------------------------
-// RP2040-Zero Pin Mappings
-// ---------------------------------------------------------
+#include "hardware/i2c.h"
+#include "hardware/spi.h"
+#include "hardware/uart.h"
 
-// SPI0 (Primary Sensors: IMU, Baro)
-#define BOARD_SPI0_PORT         HAL_SPI_PORT_0
-#define BOARD_SPI0_SCK_PIN      2
-#define BOARD_SPI0_TX_PIN       3  // MOSI
-#define BOARD_SPI0_RX_PIN       4  // MISO
-#define BOARD_SPI0_BAUD_HZ      1000000
+// I2C Configuration (Sensors)
+#define SENSORS_I2C_INST     i2c0
+#define PIN_I2C_SDA          4
+#define PIN_I2C_SCL          5
+#define I2C_BAUDRATE         400000 // 400 kHz
 
-#define BOARD_CS_IMU_PIN        5
-#define BOARD_CS_BARO_PIN       6
+// UART0 Configuration (LoRa Telemetry Radio)
+#define LORA_UART_INST       uart0
+#define PIN_LORA_TX          0
+#define PIN_LORA_RX          1
+#define LORA_BAUDRATE        9600   // Typical E32 default baud rate
 
-// SPI1 (SD Card)
-#define BOARD_SPI1_PORT         HAL_SPI_PORT_1
-#define BOARD_SPI1_SCK_PIN      10
-#define BOARD_SPI1_TX_PIN       11
-#define BOARD_SPI1_RX_PIN       12
-#define BOARD_CS_SD_PIN         13
-#define BOARD_SPI1_BAUD_HZ      10000000
+// UART1 Configuration (GPS Receiver)
+#define GPS_UART_INST        uart1
+#define PIN_GPS_TX           8
+#define PIN_GPS_RX           9
+#define GPS_BAUDRATE         9600   // Default baud rate for Quectel/NEO-M8M
 
-// Pyrotechnic Channels
-#define BOARD_PYRO_DROGUE_FIRE  14
-#define BOARD_PYRO_MAIN_FIRE    15
-#define BOARD_PYRO_DROGUE_SENSE 16
-#define BOARD_PYRO_MAIN_SENSE   17
+// SPI1 Configuration (SD Card)
+#define SD_SPI_INST          spi1
+#define PIN_SD_SCK           10
+#define PIN_SD_MOSI          11
+#define PIN_SD_MISO          12
+#define PIN_SD_CS            13
 
-// Actuators (PWM)
-#define BOARD_SERVO_1_PIN       26
-#define BOARD_SERVO_2_PIN       27
-#define BOARD_SERVO_3_PIN       28
-#define BOARD_SERVO_4_PIN       29
+// Actuator Pin Definitions
+#define PIN_PARACHUTE_SERVO  15
+#define PIN_TVC_SERVO_1      2
+#define PIN_TVC_SERVO_2      3
+
+// Onboard LED Definition (WS2812 RGB on RP2040-Zero)
+#define PIN_STATUS_LED       16
+
+// Device I2C Addresses
+#define ADDR_BNO055          0x28
+#define ADDR_MPU6050         0x69 // AD0 high to avoid conflict with DS3231
+#define ADDR_BMP390          0x77
+#define ADDR_DS3231          0x68
 
 #endif // BOARD_CONFIG_H

@@ -4,9 +4,7 @@
 #include <stdbool.h>
 
 void apogee_detect_init(void);
-
-// Evaluates telemetry to determine if apogee has been reached.
-// Returns true once the apex of the flight is confirmed.
-bool apogee_detect_check(float altitude_m, float velocity_ms);
+void apogee_detect_update(float baro_altitude, float kalman_velocity);
+bool apogee_detect_is_triggered(void);
 
 #endif // APOGEE_DETECT_H
