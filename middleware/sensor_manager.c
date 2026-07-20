@@ -49,12 +49,14 @@ bool sensor_manager_init(void) {
         printf("[Sensor Manager] BMP390 init OK\n");
     }
     
+    #if ENABLE_RTC
     if (!ds3231_init()) {
         printf("[Sensor Manager] DS3231 init FAILED\n");
         all_ok = false;
     } else {
         printf("[Sensor Manager] DS3231 init OK\n");
     }
+    #endif
     
     // Calibrate ground reference altitude on startup
     sensor_manager_calibrate_altitude();
@@ -117,10 +119,14 @@ void sensor_manager_update(sensor_data_t *data) {
     #endif
     
     // 4. Read DS3231 RTC
+    #if ENABLE_RTC
     data->ds3231_ok = ds3231_get_time(&data->rtc_time);
     if (data->ds3231_ok) {
         data->sensor_status_flags |= (1 << 3);
     }
+    #else
+    data->ds3231_ok = false;
+    #endif
     
     // 5. Poll GPS UART and update NMEA parser
     #if ENABLE_GPS

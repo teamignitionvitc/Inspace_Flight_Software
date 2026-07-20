@@ -17,14 +17,14 @@ void hal_i2c_init(void) {
 }
 
 int hal_i2c_write(uint8_t addr, const uint8_t *src, size_t len) {
-    // Perform standard I2C write block
-    int result = i2c_write_blocking(SENSORS_I2C_INST, addr, src, len, false);
+    // Perform standard I2C write block with 20000us (20ms) timeout
+    int result = i2c_write_timeout_us(SENSORS_I2C_INST, addr, src, len, false, 20000);
     return (result >= 0) ? 0 : result;
 }
 
 int hal_i2c_read(uint8_t addr, uint8_t *dst, size_t len) {
-    // Perform standard I2C read block
-    int result = i2c_read_blocking(SENSORS_I2C_INST, addr, dst, len, false);
+    // Perform standard I2C read block with 20000us (20ms) timeout
+    int result = i2c_read_timeout_us(SENSORS_I2C_INST, addr, dst, len, false, 20000);
     return (result >= 0) ? 0 : result;
 }
 
@@ -39,8 +39,8 @@ int hal_i2c_write_reg(uint8_t addr, uint8_t reg, const uint8_t *src, size_t len)
 }
 
 int hal_i2c_read_reg(uint8_t addr, uint8_t reg, uint8_t *dst, size_t len) {
-    // Write register address first (no stop bit), then read payload
-    int result = i2c_write_blocking(SENSORS_I2C_INST, addr, &reg, 1, true);
+    // Write register address first (no stop bit), then read payload with 20ms timeout
+    int result = i2c_write_timeout_us(SENSORS_I2C_INST, addr, &reg, 1, true, 20000);
     if (result < 0) {
         return result;
     }

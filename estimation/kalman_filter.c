@@ -90,18 +90,15 @@ void kalman_update(float baro_alt) {
     x_bias += K2 * y;
     
     // 5. Covariance Update: P = (I - K * H) * P
-    // P00 = (1 - K0) * P00
-    // P01 = (1 - K0) * P01
-    // P02 = (1 - K0) * P02
-    // P11 = P11 - K1 * P01
-    // P12 = P12 - K1 * P02
-    // P22 = P22 - K2 * P02
+    float old_P01 = P01;
+    float old_P02 = P02;
+    
     P00 = (1.0f - K0) * P00;
-    P01 = (1.0f - K0) * P01;
-    P02 = (1.0f - K0) * P02;
-    P11 = P11 - K1 * P01;
-    P12 = P12 - K1 * P02;
-    P22 = P22 - K2 * P02;
+    P01 = (1.0f - K0) * old_P01;
+    P02 = (1.0f - K0) * old_P02;
+    P11 = P11 - K1 * old_P01;
+    P12 = P12 - K1 * old_P02;
+    P22 = P22 - K2 * old_P02;
 }
 
 float kalman_get_altitude(void) {

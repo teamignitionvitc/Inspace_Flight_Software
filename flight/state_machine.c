@@ -95,7 +95,7 @@ void state_machine_update(const sensor_data_t *sensor_data) {
 
     switch (current_state) {
         case STATE_BOOT:
-            // Boot state transition happens after external initialization completes in main.c
+            printf("[FSM] Boot verification complete. Initializing PAD_IDLE standby.\r\n");
             transition_to(STATE_PAD_IDLE);
             break;
             
@@ -106,6 +106,8 @@ void state_machine_update(const sensor_data_t *sensor_data) {
                     launch_samples_count++;
                     if (launch_samples_count >= LAUNCH_CONSECUTIVE_SAMPLES) {
                         launch_time_ms = now;
+                        printf("[FSM] DETECTED LAUNCH! Accel: %.2f g exceeded threshold %.2f g for %d consecutive samples.\r\n", 
+                               accel_g, LAUNCH_ACCEL_THRESHOLD_G, LAUNCH_CONSECUTIVE_SAMPLES);
                         transition_to(STATE_POWERED_ASCENT);
                     }
                 } else {
@@ -119,6 +121,8 @@ void state_machine_update(const sensor_data_t *sensor_data) {
             if (accel_g < BURNOUT_ACCEL_THRESHOLD_G) {
                 burnout_samples_count++;
                 if (burnout_samples_count >= BURNOUT_CONSECUTIVE_SAMPLES) {
+                    printf("[FSM] DETECTED MOTOR BURNOUT! Accel: %.2f g dropped below threshold %.2f g for %d samples.\r\n", 
+                           accel_g, BURNOUT_ACCEL_THRESHOLD_G, BURNOUT_CONSECUTIVE_SAMPLES);
                     transition_to(STATE_COAST);
                 }
             } else {
@@ -134,6 +138,8 @@ void state_machine_update(const sensor_data_t *sensor_data) {
                 if (apogee_samples_count >= APOGEE_CONSECUTIVE_SAMPLES) {
                     // Check altitude safety constraint before deployment
                     if (est_alt >= RECOVERY_MIN_ALTITUDE_M) {
+                        printf("[FSM] DETECTED APOGEE (Velocity)! Est Velocity: %.2f m/s fell below threshold %.2f m/s for %d samples. Alt: %.2f m.\r\n", 
+                               est_vel, APOGEE_VELOCITY_THRESHOLD_MS, APOGEE_CONSECUTIVE_SAMPLES, est_alt);
                         transition_to(STATE_APOGEE_DETECTED);
                     }
                 }
@@ -143,7 +149,8 @@ void state_machine_update(const sensor_data_t *sensor_data) {
             
             // Backup Safety Timeout: Force deploy 30s after launch
             if (now - launch_time_ms >= (RECOVERY_SAFETY_TIMEOUT_S * 1000)) {
-                printf("[FSM] WARNING: Safety timeout triggered! Forcing apogee.\n");
+                printf("[FSM] WARNING: Safety timeout triggered! %d seconds elapsed since launch. Forcing apogee.\r\n", 
+                       RECOVERY_SAFETY_TIMEOUT_S);
                 transition_to(STATE_APOGEE_DETECTED);
             }
             break;
@@ -151,6 +158,8 @@ void state_machine_update(const sensor_data_t *sensor_data) {
         case STATE_APOGEE_DETECTED:
             // Wait for configured deployment delay (500ms)
             if (now - state_entry_time_ms >= RECOVERY_DEPLOY_DELAY_MS) {
+                printf("[FSM] Deployment delay of %d ms completed. Actuating separation.\r\n", 
+                       RECOVERY_DEPLOY_DELAY_MS);
                 transition_to(STATE_PAYLOAD_SEPARATION);
             }
             break;
@@ -166,6 +175,8 @@ void state_machine_update(const sensor_data_t *sensor_data) {
             if (est_alt < LANDED_ALTITUDE_THRESHOLD_M && fabsf(est_vel) < LANDED_VELOCITY_THRESHOLD_MS) {
                 landed_samples_count++;
                 if (landed_samples_count >= LANDED_CONSECUTIVE_SAMPLES) {
+                    printf("[FSM] DETECTED LANDING! Altitude: %.2f m, Velocity: %.2f m/s stabilized for %d samples.\r\n", 
+                           est_alt, est_vel, LANDED_CONSECUTIVE_SAMPLES);
                     transition_to(STATE_LANDED);
                 }
             } else {
@@ -176,6 +187,7 @@ void state_machine_update(const sensor_data_t *sensor_data) {
         case STATE_LANDED:
             // Finalize log writes, disarm recovery actuator
             recovery_disarm();
+            printf("[FSM] Recovery disarmed. Transitioning to SAFE standby.\r\n");
             transition_to(STATE_SAFE);
             break;
             

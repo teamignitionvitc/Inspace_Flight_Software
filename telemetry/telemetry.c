@@ -54,4 +54,12 @@ void telemetry_send_ascii_event(uint32_t timestamp_ms, const char *event_msg) {
     // 3. Send event: $S,timestamp,message
     printf("$S,%lu,%s\r\n", (unsigned long)timestamp_ms, event_msg);
     #endif
+    
+    #if ENABLE_LORA
+    char buf[128];
+    int len = snprintf(buf, sizeof(buf), "$S,%lu,%s\r\n", (unsigned long)timestamp_ms, event_msg);
+    if (len > 0) {
+        hal_uart_write(LORA_UART_INST, (const uint8_t*)buf, len);
+    }
+    #endif
 }

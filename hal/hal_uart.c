@@ -8,6 +8,8 @@ void hal_uart_init(void) {
     uart_init(LORA_UART_INST, LORA_BAUDRATE);
     gpio_set_function(PIN_LORA_TX, GPIO_FUNC_UART);
     gpio_set_function(PIN_LORA_RX, GPIO_FUNC_UART);
+    gpio_set_drive_strength(PIN_LORA_TX, GPIO_DRIVE_STRENGTH_12MA);
+    gpio_set_slew_rate(PIN_LORA_TX, GPIO_SLEW_RATE_FAST);
     uart_set_hw_flow(LORA_UART_INST, false, false);
     uart_set_format(LORA_UART_INST, 8, 1, UART_PARITY_NONE);
 

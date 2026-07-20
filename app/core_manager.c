@@ -18,7 +18,7 @@ static void core1_entry(void) {
     while (true) {
         // 1. Process Telemetry and Logging Queue
         telemetry_packet_t packet;
-        while (ipc_receive_telemetry(&packet)) {
+        if (ipc_receive_telemetry(&packet)) {
             // Send binary telemetry to LoRa radio
             telemetry_send(&packet);
             
@@ -50,6 +50,7 @@ static void core1_entry(void) {
             else if (c == 'c') cmd.type = CMD_SET_ALTITUDE_REF;
             else if (c == 'r') cmd.type = CMD_REBOOT_SYSTEM;
             else if (c == 's') cmd.type = CMD_STATUS;
+            else if (c == 'p') cmd.type = CMD_PING;
             
             if (cmd.type != CMD_NONE) {
                 ipc_send_command(&cmd);
@@ -69,14 +70,15 @@ static void core1_entry(void) {
             else if (c == 'c') cmd.type = CMD_SET_ALTITUDE_REF;
             else if (c == 'r') cmd.type = CMD_REBOOT_SYSTEM;
             else if (c == 's') cmd.type = CMD_STATUS;
+            else if (c == 'p') cmd.type = CMD_PING;
             
             if (cmd.type != CMD_NONE) {
                 ipc_send_command(&cmd);
             }
         }
         
-        // Prevent starvation, run loop at roughly 20 Hz
-        sleep_ms(50);
+        // Prevent starvation, run loop at roughly 200 Hz
+        sleep_ms(5);
     }
 }
 
