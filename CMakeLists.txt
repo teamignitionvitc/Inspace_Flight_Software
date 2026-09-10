@@ -1,5 +1,12 @@
 cmake_minimum_required(VERSION 3.13)
 
+# Building picotool requires a supported native Windows compiler. Keep it
+# disabled by default so older MinGW installations can still build firmware.
+option(INSPACE_ENABLE_PICOTOOL "Build and use picotool for UF2 post-processing" OFF)
+if (NOT INSPACE_ENABLE_PICOTOOL)
+    set(PICO_NO_PICOTOOL ON)
+endif ()
+
 # Initialize Pico SDK
 include(pico_sdk_import.cmake)
 
@@ -81,4 +88,23 @@ pico_enable_stdio_usb(inspace_flight_software 1)
 pico_enable_stdio_uart(inspace_flight_software 0)
 
 # Create map/bin/hex/uf2 files
-# pico_add_extra_outputs(inspace_flight_software)
+pico_add_extra_outputs(inspace_flight_software)
+
+# Generate UF2 without requiring the SDK's native picotool host executable.
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+set(INSPACE_UF2_FILE
+    "${CMAKE_CURRENT_BINARY_DIR}/inspace_flight_software.uf2")
+add_custom_command(
+    OUTPUT "${INSPACE_UF2_FILE}"
+    COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_LIST_DIR}/tools/bin2uf2.py"
+            "${CMAKE_CURRENT_BINARY_DIR}/inspace_flight_software.bin"
+            "${INSPACE_UF2_FILE}"
+    DEPENDS inspace_flight_software
+            "${CMAKE_CURRENT_BINARY_DIR}/inspace_flight_software.bin"
+            "${CMAKE_CURRENT_LIST_DIR}/tools/bin2uf2.py"
+    COMMENT "Generating inspace_flight_software.uf2"
+    VERBATIM
+)
+add_custom_target(inspace_flight_software_uf2 ALL
+    DEPENDS "${INSPACE_UF2_FILE}")
