@@ -7,15 +7,15 @@
 
 // I2C Configuration (Sensors)
 #define SENSORS_I2C_INST     i2c0
-#define PIN_I2C_SDA          0
-#define PIN_I2C_SCL          1
+#define PIN_I2C_SDA          4
+#define PIN_I2C_SCL          5
 #define I2C_BAUDRATE         400000 // 400 kHz
 
 // UART1 Configuration (LoRa Telemetry Radio)
 #define LORA_UART_INST       uart1
 #define PIN_LORA_TX          8
 #define PIN_LORA_RX          9
-#define LORA_BAUDRATE        22400   // Adjusted to 22400 to compensate for the 2.33x clock skew on the Pico (outputs 9600 actual baud)
+#define LORA_BAUDRATE        9600   // Standard baud rate for E220/E32 modules
 
 // UART0 Configuration (GPS Receiver)
 #define GPS_UART_INST        uart0

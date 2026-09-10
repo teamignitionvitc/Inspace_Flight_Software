@@ -89,6 +89,10 @@ void sensor_manager_calibrate_altitude(void) {
     }
 }
 
+static int bmp390_fail_count = 0;
+static int bno055_fail_count = 0;
+static int ds3231_fail_count = 0;
+
 void sensor_manager_update(sensor_data_t *data) {
     data->timestamp_ms = hal_timer_get_ms();
     data->sensor_status_flags = 0;
@@ -96,16 +100,34 @@ void sensor_manager_update(sensor_data_t *data) {
     // 1. Read BMP390
     data->bmp390_ok = bmp390_read(&data->bmp390);
     if (data->bmp390_ok) {
+        bmp390_fail_count = 0;
         // Compute relative altitude
         data->bmp390.altitude -= ground_alt_ref;
         data->alt_ground_ref = ground_alt_ref;
         data->sensor_status_flags |= (1 << 0);
+    } else {
+        bmp390_fail_count++;
+        // If failed consecutively for 0.5s (50 samples at 100Hz), auto-reinitialize
+        if (bmp390_fail_count >= 50) {
+            printf("[Sensor Manager] BMP390 failed consecutively. Re-initializing...\n");
+            bmp390_init();
+            bmp390_fail_count = 0;
+        }
     }
     
     // 2. Read BNO055
     data->bno055_ok = bno055_read(&data->bno055);
     if (data->bno055_ok) {
+        bno055_fail_count = 0;
         data->sensor_status_flags |= (1 << 1);
+    } else {
+        bno055_fail_count++;
+        // If failed consecutively for 0.5s, auto-reinitialize
+        if (bno055_fail_count >= 50) {
+            printf("[Sensor Manager] BNO055 failed consecutively. Re-initializing...\n");
+            bno055_init();
+            bno055_fail_count = 0;
+        }
     }
     
     // 3. Read MPU6050 (Backup IMU)
@@ -122,7 +144,16 @@ void sensor_manager_update(sensor_data_t *data) {
     #if ENABLE_RTC
     data->ds3231_ok = ds3231_get_time(&data->rtc_time);
     if (data->ds3231_ok) {
+        ds3231_fail_count = 0;
         data->sensor_status_flags |= (1 << 3);
+    } else {
+        ds3231_fail_count++;
+        // If failed consecutively for 0.5s, auto-reinitialize
+        if (ds3231_fail_count >= 50) {
+            printf("[Sensor Manager] DS3231 failed consecutively. Re-initializing...\n");
+            ds3231_init();
+            ds3231_fail_count = 0;
+        }
     }
     #else
     data->ds3231_ok = false;

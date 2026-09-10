@@ -8,10 +8,10 @@
 static bool pwm_inited = false;
 
 void servo_init(void) {
-    // Keep GP15 (E32 M0) HIGH at boot to set E32 to Normal Mode (active-high)
+    // Keep GP15 (E32/E220 M0) LOW at boot to set to Normal Mode (0,0)
     gpio_init(PIN_PARACHUTE_SERVO);
     gpio_set_dir(PIN_PARACHUTE_SERVO, GPIO_OUT);
-    gpio_put(PIN_PARACHUTE_SERVO, 1); // Set HIGH for Normal Mode
+    gpio_put(PIN_PARACHUTE_SERVO, 0); // Set LOW for Normal Mode
     pwm_inited = false;
 }
 

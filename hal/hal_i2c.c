@@ -2,12 +2,35 @@
 #include "config/board_config.h"
 #include "pico/stdlib.h"
 #include "hardware/i2c.h"
+#include <stdio.h>
+
+void hal_i2c_recover_bus(void) {
+    // 1. Set SCL as GPIO output and SDA as GPIO input
+    gpio_init(PIN_I2C_SDA);
+    gpio_init(PIN_I2C_SCL);
+    gpio_set_dir(PIN_I2C_SDA, GPIO_IN);
+    gpio_set_dir(PIN_I2C_SCL, GPIO_OUT);
+    
+    // 2. If SDA is stuck LOW, toggle SCL clock 9 times to reset slave shift registers
+    if (gpio_get(PIN_I2C_SDA) == 0) {
+        printf("[I2C Recovery] SDA is stuck LOW. Sending 9 clock pulses on SCL...\n");
+        for (int i = 0; i < 9; i++) {
+            gpio_put(PIN_I2C_SCL, 0);
+            sleep_us(5);
+            gpio_put(PIN_I2C_SCL, 1);
+            sleep_us(5);
+        }
+    }
+}
 
 void hal_i2c_init(void) {
+    // Run bus recovery before initializing I2C controller
+    hal_i2c_recover_bus();
+
     // Initialize standard I2C0 instance at configured baud rate
     i2c_init(SENSORS_I2C_INST, I2C_BAUDRATE);
     
-    // Configure GP4 and GP5 pins for I2C function
+    // Configure pins for I2C function
     gpio_set_function(PIN_I2C_SDA, GPIO_FUNC_I2C);
     gpio_set_function(PIN_I2C_SCL, GPIO_FUNC_I2C);
     
