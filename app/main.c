@@ -278,10 +278,24 @@ int main(void) {
     rgb_led_init();
     rgb_led_set_color(0, 0, 128); // Start in Boot state (Blue)
     
-    // Keep GP14 (E32 M1) LOW to set E32 to Normal Mode (0,0)
-    gpio_init(14);
-    gpio_set_dir(14, GPIO_OUT);
-    gpio_put(14, 0);
+    // Set LoRa E220 M0 and M1 to LOW for transparent Normal Mode (0, 0)
+    gpio_init(PIN_LORA_M0);
+    gpio_set_dir(PIN_LORA_M0, GPIO_OUT);
+    gpio_put(PIN_LORA_M0, 0);
+
+    gpio_init(PIN_LORA_M1);
+    gpio_set_dir(PIN_LORA_M1, GPIO_OUT);
+    gpio_put(PIN_LORA_M1, 0);
+
+    // LoRa AUX pin is an input (High = Idle/Ready, Low = Busy)
+    gpio_init(PIN_LORA_AUX);
+    gpio_set_dir(PIN_LORA_AUX, GPIO_IN);
+    gpio_pull_up(PIN_LORA_AUX);
+
+    // GNSS Reset pin - drive HIGH to release from reset
+    gpio_init(PIN_GPS_RST);
+    gpio_set_dir(PIN_GPS_RST, GPIO_OUT);
+    gpio_put(PIN_GPS_RST, 1);
     
     // 3. Initialize cooperative inter-core channels
     ipc_init();

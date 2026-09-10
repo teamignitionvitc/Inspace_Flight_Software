@@ -74,13 +74,12 @@ cmake -G Ninja -S . -B build -DPICO_TOOLCHAIN_PATH="C:/Program Files (x86)/Arm G
 # 2. Compile the target binary (.elf)
 cmake --build build
 
-# 3. CMake generates the raw flash image (.bin), linker map, and UF2 file automatically.
-```
+# 3. Extract the raw flash memory image (.bin)
+& "C:\Program Files (x86)\Arm GNU Toolchain arm-none-eabi\14.2 rel1\bin\arm-none-eabi-objcopy.exe" -O binary build/inspace_flight_software.elf build/inspace_flight_software.bin
 
-The project disables the SDK's native `picotool` build by default because old
-MinGW installations do not provide the Windows headers and C++ support it
-requires. UF2 generation is handled by the repository's Python converter, so
-the Ninja build produces `build/inspace_flight_software.uf2` directly.
+# 4. Package the binary into a flashable UF2 file
+python tools/bin2uf2.py build/inspace_flight_software.bin build/inspace_flight_software.uf2
+```
 
 ### Flashing Instructions
 1. Unplug your RP2040-Zero.

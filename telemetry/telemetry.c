@@ -1,5 +1,7 @@
 #include "telemetry.h"
 #include "hal/hal_uart.h"
+#include "hal/hal_gpio.h"
+#include "hal/hal_timer.h"
 #include "config/board_config.h"
 #include "config/feature_config.h"
 #include "flight/state_machine.h"
@@ -11,6 +13,12 @@ void telemetry_init(void) {
 
 void telemetry_send(telemetry_packet_t *packet) {
     #if ENABLE_LORA
+    // If AUX is LOW (busy), wait up to 50ms for transceiver buffer to be ready
+    uint32_t start_wait = hal_timer_get_ms();
+    while (!hal_gpio_read(PIN_LORA_AUX) && (hal_timer_get_ms() - start_wait < 50)) {
+        sleep_us(100);
+    }
+
     // Compute XOR checksum over the packet except the checksum byte itself
     uint8_t checksum = 0;
     uint8_t *ptr = (uint8_t*)packet;
@@ -56,6 +64,12 @@ void telemetry_send_ascii_event(uint32_t timestamp_ms, const char *event_msg) {
     #endif
     
     #if ENABLE_LORA
+    // If AUX is LOW (busy), wait up to 50ms
+    uint32_t start_wait = hal_timer_get_ms();
+    while (!hal_gpio_read(PIN_LORA_AUX) && (hal_timer_get_ms() - start_wait < 50)) {
+        sleep_us(100);
+    }
+
     char buf[128];
     int len = snprintf(buf, sizeof(buf), "$S,%lu,%s\r\n", (unsigned long)timestamp_ms, event_msg);
     if (len > 0) {

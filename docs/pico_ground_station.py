@@ -49,7 +49,9 @@ buffer = bytearray()
 while True:
     # 1. Read available bytes from UART
     if uart.any():
-        buffer.extend(uart.read())
+        raw_data = uart.read()
+        if raw_data:
+            buffer.extend(raw_data)
 
     # 2. Process bytes in buffer using sliding window
     while len(buffer) > 0:
