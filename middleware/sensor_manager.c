@@ -5,14 +5,6 @@
 #include "config/board_config.h"
 #include "config/feature_config.h"
 #include <stdio.h>
-static void i2c_bus_reset(void) {
-    // Recover and re‑initialize the I2C peripheral
-    hal_i2c_recover_bus();
-    hal_i2c_init();
-    printf("[Sensor Manager] I2C bus reset performed\n");
-}
-
-#include <stdio.h>
 #include <string.h>
 
 static float initial_alt_sum = 0.0f;
@@ -100,6 +92,45 @@ void sensor_manager_calibrate_altitude(void) {
 static int bmp390_fail_count = 0;
 static int bno055_fail_count = 0;
 static int ds3231_fail_count = 0;
+static int bno055_reset_attempts = 0;
+static int ds3231_reset_attempts = 0;
+static bool sensor_safe_mode = false;
+
+static void i2c_bus_reset(void) {
+    hal_i2c_deinit();
+    hal_timer_delay_ms(10);
+    hal_i2c_init();
+}
+
+static bool recover_i2c_sensor(const char *sensor_name, bool (*init_sensor)(void),
+                               int *reset_attempts) {
+    if (sensor_safe_mode) {
+        return false;
+    }
+
+    if (*reset_attempts >= MAX_I2C_RESET_ATTEMPTS) {
+        sensor_safe_mode = true;
+        printf("[Sensor Manager] Safe mode entered: maximum I2C reset attempts reached\n");
+        return false;
+    }
+
+    (*reset_attempts)++;
+    printf("[Sensor Manager] I2C bus reset before %s re-init (attempt %d/%d)\n",
+           sensor_name, *reset_attempts, MAX_I2C_RESET_ATTEMPTS);
+    i2c_bus_reset();
+
+    if (init_sensor()) {
+        printf("[Sensor Manager] %s init OK\n", sensor_name);
+        return true;
+    }
+
+    printf("[Sensor Manager] %s init FAILED\n", sensor_name);
+    if (*reset_attempts >= MAX_I2C_RESET_ATTEMPTS) {
+        sensor_safe_mode = true;
+        printf("[Sensor Manager] Safe mode entered after %s recovery failed\n", sensor_name);
+    }
+    return false;
+}
 
 void sensor_manager_update(sensor_data_t *data) {
     data->timestamp_ms = hal_timer_get_ms();
@@ -115,8 +146,7 @@ void sensor_manager_update(sensor_data_t *data) {
         data->sensor_status_flags |= (1 << 0);
     } else {
         bmp390_fail_count++;
-        // If failed consecutively for 0.5s (50 samples at 100Hz), auto-reinitialize
-        if (bmp390_fail_count >= 50) {
+        if (bmp390_fail_count >= SENSOR_FAIL_THRESHOLD) {
             printf("[Sensor Manager] BMP390 failed consecutively. Re-initializing...\n");
             bmp390_init();
             bmp390_fail_count = 0;
@@ -127,14 +157,13 @@ void sensor_manager_update(sensor_data_t *data) {
     data->bno055_ok = bno055_read(&data->bno055);
     if (data->bno055_ok) {
         bno055_fail_count = 0;
+        bno055_reset_attempts = 0;
         data->sensor_status_flags |= (1 << 1);
     } else {
         bno055_fail_count++;
-        // If failed consecutively for SENSOR_FAIL_THRESHOLD, reset I2C bus and re‑initialize
         if (bno055_fail_count >= SENSOR_FAIL_THRESHOLD) {
-            printf("[Sensor Manager] BNO055 failed consecutively. Resetting I2C bus and re‑initializing...\n");
-            i2c_bus_reset();
-            bno055_init();
+            printf("[Sensor Manager] BNO055 failed consecutively. Re-initializing...\n");
+            recover_i2c_sensor("BNO055", bno055_init, &bno055_reset_attempts);
             bno055_fail_count = 0;
         }
     }
@@ -154,14 +183,13 @@ void sensor_manager_update(sensor_data_t *data) {
     data->ds3231_ok = ds3231_get_time(&data->rtc_time);
     if (data->ds3231_ok) {
         ds3231_fail_count = 0;
+        ds3231_reset_attempts = 0;
         data->sensor_status_flags |= (1 << 3);
     } else {
         ds3231_fail_count++;
-        // If failed consecutively for SENSOR_FAIL_THRESHOLD, reset I2C bus and re‑initialize
         if (ds3231_fail_count >= SENSOR_FAIL_THRESHOLD) {
-            printf("[Sensor Manager] DS3231 failed consecutively. Resetting I2C bus and re‑initializing...\n");
-            i2c_bus_reset();
-            ds3231_init();
+            printf("[Sensor Manager] DS3231 failed consecutively. Re-initializing...\n");
+            recover_i2c_sensor("DS3231", ds3231_init, &ds3231_reset_attempts);
             ds3231_fail_count = 0;
         }
     }
@@ -185,4 +213,8 @@ void sensor_manager_update(sensor_data_t *data) {
     #else
     data->gps_ok = false;
     #endif
+}
+
+bool sensor_manager_is_safe_mode(void) {
+    return sensor_safe_mode;
 }
