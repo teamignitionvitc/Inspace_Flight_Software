@@ -5,6 +5,14 @@
 #include "config/board_config.h"
 #include "config/feature_config.h"
 #include <stdio.h>
+static void i2c_bus_reset(void) {
+    // Recover and re‑initialize the I2C peripheral
+    hal_i2c_recover_bus();
+    hal_i2c_init();
+    printf("[Sensor Manager] I2C bus reset performed\n");
+}
+
+#include <stdio.h>
 #include <string.h>
 
 static float initial_alt_sum = 0.0f;
@@ -122,9 +130,10 @@ void sensor_manager_update(sensor_data_t *data) {
         data->sensor_status_flags |= (1 << 1);
     } else {
         bno055_fail_count++;
-        // If failed consecutively for 0.5s, auto-reinitialize
-        if (bno055_fail_count >= 50) {
-            printf("[Sensor Manager] BNO055 failed consecutively. Re-initializing...\n");
+        // If failed consecutively for SENSOR_FAIL_THRESHOLD, reset I2C bus and re‑initialize
+        if (bno055_fail_count >= SENSOR_FAIL_THRESHOLD) {
+            printf("[Sensor Manager] BNO055 failed consecutively. Resetting I2C bus and re‑initializing...\n");
+            i2c_bus_reset();
             bno055_init();
             bno055_fail_count = 0;
         }
@@ -148,9 +157,10 @@ void sensor_manager_update(sensor_data_t *data) {
         data->sensor_status_flags |= (1 << 3);
     } else {
         ds3231_fail_count++;
-        // If failed consecutively for 0.5s, auto-reinitialize
-        if (ds3231_fail_count >= 50) {
-            printf("[Sensor Manager] DS3231 failed consecutively. Re-initializing...\n");
+        // If failed consecutively for SENSOR_FAIL_THRESHOLD, reset I2C bus and re‑initialize
+        if (ds3231_fail_count >= SENSOR_FAIL_THRESHOLD) {
+            printf("[Sensor Manager] DS3231 failed consecutively. Resetting I2C bus and re‑initializing...\n");
+            i2c_bus_reset();
             ds3231_init();
             ds3231_fail_count = 0;
         }
