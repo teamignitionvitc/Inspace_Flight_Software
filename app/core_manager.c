@@ -9,6 +9,8 @@
 #include "pico/multicore.h"
 #include <stdio.h>
 
+static volatile uint32_t core1_heartbeat_ms;
+
 static void core1_entry(void) {
     logger_init();
     telemetry_init();
@@ -16,6 +18,8 @@ static void core1_entry(void) {
     printf("[Core 1] Background services started.\n");
     
     while (true) {
+        core1_heartbeat_ms = to_ms_since_boot(get_absolute_time());
+
         // 1. Process Telemetry and Logging Queue
         telemetry_packet_t packet;
         if (ipc_receive_telemetry(&packet)) {
@@ -83,6 +87,15 @@ static void core1_entry(void) {
 }
 
 void core_manager_init(void) {
+    core1_heartbeat_ms = to_ms_since_boot(get_absolute_time());
     // Launch Core 1 entry function
     multicore_launch_core1(core1_entry);
+}
+
+uint32_t core_manager_last_heartbeat_ms(void) {
+    return core1_heartbeat_ms;
+}
+
+bool core_manager_is_healthy(uint32_t now_ms, uint32_t timeout_ms) {
+    return (uint32_t)(now_ms - core_manager_last_heartbeat_ms()) <= timeout_ms;
 }

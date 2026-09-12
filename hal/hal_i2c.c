@@ -39,6 +39,10 @@ void hal_i2c_init(void) {
     gpio_pull_up(PIN_I2C_SCL);
 }
 
+void hal_i2c_deinit(void) {
+    i2c_deinit(SENSORS_I2C_INST);
+}
+
 int hal_i2c_write(uint8_t addr, const uint8_t *src, size_t len) {
     // Perform standard I2C write block with 20000us (20ms) timeout
     int result = i2c_write_timeout_us(SENSORS_I2C_INST, addr, src, len, false, 20000);

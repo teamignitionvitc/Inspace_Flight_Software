@@ -26,6 +26,7 @@ static bool led_toggle = false;
 // Task Declarations
 static void task_flight_critical(void);
 static void task_health_and_commands(void);
+#define CORE1_HEALTH_TIMEOUT_MS 500
 
 // Task lists
 static task_t core0_tasks[] = {
@@ -203,6 +204,12 @@ static void task_flight_critical(void) {
 }
 
 static void task_health_and_commands(void) {
+    uint32_t now_ms = hal_timer_get_ms();
+    if (!core_manager_is_healthy(now_ms, CORE1_HEALTH_TIMEOUT_MS)) {
+        printf("[System] Core 1 stalled; rebooting for recovery\n");
+        watchdog_reboot(0, 0, 0);
+    }
+
     // 1. Update Onboard RGB LED based on Flight State & Sensor Health
     flight_state_t state = state_machine_get_state();
     led_toggle = !led_toggle;
@@ -333,9 +340,11 @@ int main(void) {
     
     // 8. Execute cooperative scheduler loop
     scheduler_init();
+    watchdog_enable(2000, true);
     
     while (true) {
         scheduler_run_tasks(core0_tasks, sizeof(core0_tasks) / sizeof(task_t));
+        watchdog_update();
     }
     
     return 0;

@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "config/feature_config.h"
 #include "drivers/sensors/bmp390.h"
 #include "drivers/sensors/bno055.h"
 #include "drivers/sensors/mpu6050.h"
@@ -40,5 +41,6 @@ typedef struct {
 bool sensor_manager_init(void);
 void sensor_manager_update(sensor_data_t *data);
 void sensor_manager_calibrate_altitude(void);
+bool sensor_manager_is_safe_mode(void);
 
 #endif // SENSOR_MANAGER_H
