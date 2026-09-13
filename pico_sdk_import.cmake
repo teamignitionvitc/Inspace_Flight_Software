@@ -6,7 +6,11 @@ if (DEFINED ENV{PICO_SDK_PATH} AND (NOT PICO_SDK_PATH))
 endif ()
 
 if (NOT PICO_SDK_PATH)
-    set(PICO_SDK_PATH "C:/pico-sdk")
+    if (WIN32)
+        set(PICO_SDK_PATH "C:/pico-sdk")
+    else ()
+        set(PICO_SDK_PATH "$ENV{HOME}/pico/pico-sdk")
+    endif ()
     message("Using default PICO_SDK_PATH ('${PICO_SDK_PATH}')")
 endif ()
 
