@@ -8,13 +8,37 @@ static PIO pio_inst = pio0;
 static uint sm_inst = 0;
 
 void rgb_led_init(void) {
-    // 1. Find an offset where we can load the program in pio0
+    // 1. Initialize discrete debug LEDs on GPIO 27 (Red), 28 (Green), 29 (Blue)
+    gpio_init(PIN_LED_RED);
+    gpio_set_dir(PIN_LED_RED, GPIO_OUT);
+    gpio_put(PIN_LED_RED, 0);
+
+    gpio_init(PIN_LED_GREEN);
+    gpio_set_dir(PIN_LED_GREEN, GPIO_OUT);
+    gpio_put(PIN_LED_GREEN, 0);
+
+    gpio_init(PIN_LED_BLUE);
+    gpio_set_dir(PIN_LED_BLUE, GPIO_OUT);
+    gpio_put(PIN_LED_BLUE, 0);
+
+    // Visual power-on self-test: Red -> Green -> Blue quick sweep
+    gpio_put(PIN_LED_RED, 1);
+    sleep_ms(150);
+    gpio_put(PIN_LED_RED, 0);
+    gpio_put(PIN_LED_GREEN, 1);
+    sleep_ms(150);
+    gpio_put(PIN_LED_GREEN, 0);
+    gpio_put(PIN_LED_BLUE, 1);
+    sleep_ms(150);
+    gpio_put(PIN_LED_BLUE, 0);
+
+    // 2. Find an offset where we can load the program in pio0
     uint offset = pio_add_program(pio_inst, &ws2812_program);
     
-    // 2. Claim a free state machine
+    // 3. Claim a free state machine
     sm_inst = pio_claim_unused_sm(pio_inst, true);
     
-    // 3. Configure state machine
+    // 4. Configure state machine for WS2812 on PIN_STATUS_LED (GP16)
     pio_sm_config c = ws2812_program_get_default_config(offset);
     
     // Set OUT pin and SIDE-SET pin to PIN_STATUS_LED (GP16)
@@ -35,7 +59,7 @@ void rgb_led_init(void) {
     float div = 125000000.0f / (800000.0f * 10.0f);
     sm_config_set_clkdiv(&c, div);
     
-    // 4. Initialize and enable state machine
+    // 5. Initialize and enable state machine
     pio_sm_init(pio_inst, sm_inst, offset, &c);
     pio_sm_set_enabled(pio_inst, sm_inst, true);
     
@@ -44,7 +68,32 @@ void rgb_led_init(void) {
 }
 
 void rgb_led_set_color(uint8_t r, uint8_t g, uint8_t b) {
-    // WS2812 expects GRB format, shifted to the MSB of the 32-bit FIFO
+    // 1. Update discrete debug LEDs (Active HIGH: turn ON if color value > 0)
+    gpio_put(PIN_LED_RED,   (r > 0) ? 1 : 0);
+    gpio_put(PIN_LED_GREEN, (g > 0) ? 1 : 0);
+    gpio_put(PIN_LED_BLUE,  (b > 0) ? 1 : 0);
+
+    // 2. WS2812 expects GRB format, shifted to the MSB of the 32-bit FIFO
     uint32_t val = ((uint32_t)g << 24) | ((uint32_t)r << 16) | ((uint32_t)b << 8);
-    pio_sm_put_blocking(pio_inst, sm_inst, val);
+    if (!pio_sm_is_tx_fifo_full(pio_inst, sm_inst)) {
+        pio_sm_put(pio_inst, sm_inst, val);
+    }
+}
+
+void debug_led_set(bool red, bool green, bool blue) {
+    gpio_put(PIN_LED_RED,   red ? 1 : 0);
+    gpio_put(PIN_LED_GREEN, green ? 1 : 0);
+    gpio_put(PIN_LED_BLUE,  blue ? 1 : 0);
+}
+
+void debug_led_red(bool on) {
+    gpio_put(PIN_LED_RED, on ? 1 : 0);
+}
+
+void debug_led_green(bool on) {
+    gpio_put(PIN_LED_GREEN, on ? 1 : 0);
+}
+
+void debug_led_blue(bool on) {
+    gpio_put(PIN_LED_BLUE, on ? 1 : 0);
 }

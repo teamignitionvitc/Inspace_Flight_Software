@@ -1,4 +1,5 @@
 #include "apogee_detect.h"
+#include "config/mission_config.h"
 
 static float peak_altitude = -999.0f;
 static int drop_counter = 0;
@@ -16,22 +17,29 @@ void apogee_detect_update(float baro_altitude, float kalman_velocity) {
     // Track peak altitude
     if (baro_altitude > peak_altitude) {
         peak_altitude = baro_altitude;
-        drop_counter = 0; // Reset drop counter since we reached a new peak
-    } else if (peak_altitude > 10.0f) { // Only check for drops once we are off the ground (>10m)
-        // Check if altitude dropped significantly below the peak
-        if (baro_altitude < (peak_altitude - 2.0f)) { // 2 meters drop threshold
+        drop_counter = 0; // Reset drop counter when climbing to a new peak
+    } else if (peak_altitude >= RECOVERY_MIN_ALTITUDE_M) {
+        // Check if altitude has fallen by APOGEE_FALL_THRESHOLD_M (1.0 meter) below peak
+        if (baro_altitude <= (peak_altitude - APOGEE_FALL_THRESHOLD_M)) {
             drop_counter++;
+        } else {
+            drop_counter = 0;
         }
     }
     
-    // Redundant trigger condition:
-    // Fuses the Barometric drop (at least 3 consecutive drop confirmations) 
-    // AND Kalman filter negative velocity (below -0.5 m/s)
-    if ((drop_counter >= 3) || (kalman_velocity < -1.0f)) {
+    // Dual apogee trigger condition:
+    // 1. 1.0m fall confirmed over APOGEE_CONSECUTIVE_SAMPLES (30ms at 100Hz)
+    // OR 2. Kalman negative velocity below -0.5 m/s with safety altitude check
+    if ((drop_counter >= APOGEE_CONSECUTIVE_SAMPLES) || 
+        (kalman_velocity < APOGEE_VELOCITY_THRESHOLD_MS && peak_altitude >= RECOVERY_MIN_ALTITUDE_M)) {
         apogee_triggered = true;
     }
 }
 
 bool apogee_detect_is_triggered(void) {
     return apogee_triggered;
+}
+
+float apogee_detect_get_peak(void) {
+    return peak_altitude;
 }

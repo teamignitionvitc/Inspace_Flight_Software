@@ -28,17 +28,22 @@ int main(void) {
     printf("=== RUNNING FSM TRANSITIONS TEST ===\n");
     
     state_machine_init();
-    assert(state_machine_get_state() == STATE_BOOT);
-    printf("State: BOOT - OK\n");
+    assert(state_machine_get_state() == STATE_SAFE);
+    printf("State: SAFE (Boot Default) - OK\n");
     
-    // Update FSM to transition out of boot
+    // Attempting to arm in SAFE mode must be blocked
+    state_machine_arm();
+    assert(state_machine_is_armed() == false);
+    printf("Safe mode arm lockout - OK\n");
+
+    // Switch to Pad Mode
+    state_machine_set_pad_mode();
+    assert(state_machine_get_state() == STATE_PAD_IDLE);
+    printf("State: PAD_IDLE - OK\n");
+    
     sensor_data_t mock_data;
     memset(&mock_data, 0, sizeof(mock_data));
     mock_data.bno055_ok = true;
-    
-    state_machine_update(&mock_data);
-    assert(state_machine_get_state() == STATE_PAD_IDLE);
-    printf("State: PAD_IDLE - OK\n");
     
     // Try to trigger launch while disarmed (should not transition)
     mock_data.bno055.accel_z = 3.0f * 9.80665f; // 3g
@@ -111,11 +116,11 @@ int main(void) {
     assert(state_machine_get_state() == STATE_LANDED);
     printf("State: LANDED - OK\n");
     
-    // Safe transition
+    // Safe transition (standby, parachute remains deployed)
     state_machine_update(&mock_data);
-    assert(recovery_disarmed == true);
     assert(state_machine_get_state() == STATE_SAFE);
-    printf("State: SAFE - OK\n");
+    assert(parachute_deployed == true);
+    printf("State: SAFE (Post-landing standby, parachute deployed) - OK\n");
     
     printf("=== FSM TRANSITIONS TEST SUCCESSFUL ===\n");
     return 0;

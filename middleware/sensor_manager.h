@@ -39,8 +39,14 @@ typedef struct {
 } sensor_data_t;
 
 bool sensor_manager_init(void);
+bool sensor_manager_init_recovered(float restored_ground_ref);
 void sensor_manager_update(sensor_data_t *data);
 void sensor_manager_calibrate_altitude(void);
+void sensor_manager_calibrate_all(void);
+void sensor_manager_set_ground_ref(float ref);
+float sensor_manager_get_ground_ref(void);
+void sensor_manager_run_deferred_recovery(void); // Call from 1Hz health task only
+
 bool sensor_manager_is_safe_mode(void);
 
 #endif // SENSOR_MANAGER_H

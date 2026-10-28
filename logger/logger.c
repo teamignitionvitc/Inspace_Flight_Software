@@ -3,18 +3,22 @@
 #include "flight/state_machine.h"
 #include <stdio.h>
 
+static bool sd_card_ok = false;
+
 void logger_init(void) {
-    if (sd_init()) {
+    sd_card_ok = sd_init();
+    if (sd_card_ok) {
         printf("[Logger] SD Card initialized successfully.\n");
         // Write header sector (dummy file write)
         const char *header = "time,state,altitude,roll,pitch,yaw,lat,lon\r\n";
         sd_log_data("flight.csv", header);
     } else {
-        printf("[Logger] ERROR: SD Card initialization failed.\n");
+        printf("[Logger] SD Card unavailable or not present (logging bypassed).\n");
     }
 }
 
 void logger_log_packet(const telemetry_packet_t *packet) {
+    if (!sd_card_ok || !packet) return;
     char csv_line[128];
     
     // Format: time,state,altitude,roll,pitch,yaw,lat,lon

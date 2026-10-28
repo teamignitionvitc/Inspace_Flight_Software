@@ -1,6 +1,7 @@
 #include "hal_timer.h"
 #include "pico/stdlib.h"
 #include "hardware/timer.h"
+#include "hardware/watchdog.h"
 
 void hal_timer_init(void) {
     // Pico SDK timer is initialized automatically, nothing needed here.
@@ -15,9 +16,18 @@ uint64_t hal_timer_get_us(void) {
 }
 
 void hal_timer_delay_ms(uint32_t ms) {
-    sleep_ms(ms);
+    while (ms > 50) {
+        sleep_ms(50);
+        watchdog_update();
+        ms -= 50;
+    }
+    if (ms > 0) {
+        sleep_ms(ms);
+        watchdog_update();
+    }
 }
 
 void hal_timer_delay_us(uint64_t us) {
     sleep_us(us);
 }
+

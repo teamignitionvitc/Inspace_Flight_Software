@@ -56,8 +56,12 @@ int hal_i2c_read(uint8_t addr, uint8_t *dst, size_t len) {
 }
 
 int hal_i2c_write_reg(uint8_t addr, uint8_t reg, const uint8_t *src, size_t len) {
-    // Format write packet with register address prefix
-    uint8_t buffer[len + 1];
+    // Fixed-size buffer: reg byte + up to 31 data bytes
+    #define HAL_I2C_MAX_WRITE_LEN 31
+    if (len > HAL_I2C_MAX_WRITE_LEN) {
+        return -1; // Reject oversized writes
+    }
+    uint8_t buffer[HAL_I2C_MAX_WRITE_LEN + 1];
     buffer[0] = reg;
     for (size_t i = 0; i < len; i++) {
         buffer[i + 1] = src[i];

@@ -17,3 +17,11 @@ cmake_install.cmake
 .vscode/
 .idea/
 .DS_Store
+
+# Test and SIL executables
+tests/test_flight_simulation
+tests/test_flight_state
+tests/test_filters
+sil/sil_sim
+*.csv
+*.exe

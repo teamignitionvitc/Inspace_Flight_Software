@@ -75,21 +75,14 @@ const char* get_state_name(uint8_t state) {
 }
 
 void print_dashboard(const telemetry_packet_t* packet) {
-    Serial.println("\r\n=================== FLIGHT TELEMETRY ===================");
-    Serial.printf("Time      : %lu ms (Seq: %u)\r\n", packet->timestamp_ms, packet->seq);
-    Serial.printf("State     : %s\r\n", get_state_name(packet->state));
-    Serial.printf("Armed     : %s\r\n", (packet->flags & (1 << 0)) ? "YES" : "NO");
-    Serial.printf("Deployed  : %s\r\n", (packet->flags & (1 << 1)) ? "YES" : "NO");
-    Serial.printf("Altitude  : %.2f m\r\n", packet->altitude);
-    Serial.printf("Velocity  : %.2f m/s\r\n", packet->velocity);
-    Serial.printf("G-Force   : %.2f g\r\n", packet->accel);
-    Serial.printf("Attitude  : Roll: %.2f, Pitch: %.2f, Yaw: %.2f\r\n", packet->roll, packet->pitch, packet->yaw);
-    if (packet->flags & (1 << 2)) {
-        Serial.printf("GPS Lock  : Lat: %.6f, Lon: %.6f (Sats: %u)\r\n", packet->gps_lat, packet->gps_lon, packet->gps_sats);
-    } else {
-        Serial.println("GPS Lock  : NO FIX");
-    }
-    Serial.println("========================================================");
+    // CSV output
+    Serial.printf("%lu,%u,%s,%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.6f,%.6f,%u,%u\r\n",
+        (unsigned long)packet->timestamp_ms, packet->seq, get_state_name(packet->state),
+        (packet->flags & (1 << 0)) ? 1 : 0,
+        packet->altitude, packet->velocity, packet->accel,
+        packet->roll, packet->pitch, packet->yaw,
+        packet->gps_lat, packet->gps_lon, packet->gps_sats,
+        packet->flags);
 }
 
 void setup() {
@@ -100,8 +93,9 @@ void setup() {
     // 2. Initialize USB serial console for PC communication
     Serial.begin(115200);
     delay(1000);
-    Serial.println("IGNITIA GROUND STATION - ESP32-C3 ACTIVE");
-    Serial.println("Listening for LoRa E32 packets at 9600 baud...");
+    Serial.println("# IGNITIA GROUND STATION - ESP32-C3 ACTIVE (CSV MODE)");
+    Serial.println("timestamp_ms,seq,state,armed,altitude_m,velocity_ms,accel_g,roll,pitch,yaw,gps_lat,gps_lon,gps_sats,flags");
+
 
     // 3. Configure E32 control pins to force transparent Normal Mode (active-high)
     pinMode(2, OUTPUT);

@@ -35,6 +35,7 @@ set(SOURCES
     drivers/sensors/sd_spi.c
     drivers/actuators/servo.c
     drivers/actuators/rgb_led.c
+    drivers/actuators/buzzer.c
     protocols/gps_nmea.c
     middleware/scheduler.c
     middleware/ipc.c
@@ -46,10 +47,16 @@ set(SOURCES
     flight/recovery.c
     telemetry/telemetry.c
     logger/logger.c
+    core/state_recovery.c
 )
 
 # Add executable
 add_executable(inspace_flight_software ${SOURCES})
+
+target_compile_options(inspace_flight_software PRIVATE
+    -O0
+    -g3
+)
 
 # Generate PIO header
 pico_generate_pio_header(inspace_flight_software ${CMAKE_CURRENT_LIST_DIR}/hal/ws2812.pio)
@@ -58,6 +65,7 @@ pico_generate_pio_header(inspace_flight_software ${CMAKE_CURRENT_LIST_DIR}/hal/w
 target_include_directories(inspace_flight_software PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}
     ${CMAKE_CURRENT_LIST_DIR}/config
+    ${CMAKE_CURRENT_LIST_DIR}/core
     ${CMAKE_CURRENT_LIST_DIR}/hal
     ${CMAKE_CURRENT_LIST_DIR}/drivers
     ${CMAKE_CURRENT_LIST_DIR}/middleware
@@ -80,6 +88,8 @@ target_link_libraries(inspace_flight_software PRIVATE
     hardware_pwm
     hardware_watchdog
     hardware_pio
+    hardware_flash
+    hardware_sync
     m
 )
 
