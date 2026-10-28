@@ -59,42 +59,81 @@ const char* state_machine_get_state_name(flight_state_t state) {
     }
 }
 
-void state_machine_set_safe_mode(void) {
+bool state_machine_is_in_flight(void) {
+    return (current_state >= STATE_POWERED_ASCENT && current_state <= STATE_LANDED);
+}
+
+bool state_machine_set_safe_mode(void) {
+    if (state_machine_is_in_flight()) {
+        #if ENABLE_USB_DEBUG
+        printf("[FSM] BLOCKED: Cannot switch to SAFE MODE while in flight or landed!\r\n");
+        #endif
+        return false;
+    }
+    if (system_armed) {
+        #if ENABLE_USB_DEBUG
+        printf("[FSM] BLOCKED: Rocket is ARMED! Disarm before switching to SAFE MODE.\r\n");
+        #endif
+        return false;
+    }
     current_state = STATE_SAFE;
     system_armed = false;
     #if ENABLE_USB_DEBUG
     printf("[FSM] Switched to SAFE MODE (No flight logic running).\r\n");
     #endif
+    return true;
 }
 
-void state_machine_set_pad_mode(void) {
+bool state_machine_set_pad_mode(void) {
+    if (state_machine_is_in_flight()) {
+        #if ENABLE_USB_DEBUG
+        printf("[FSM] BLOCKED: Cannot switch to PAD MODE while in flight!\r\n");
+        #endif
+        return false;
+    }
     current_state = STATE_PAD_IDLE;
     system_armed = false;
     #if ENABLE_USB_DEBUG
     printf("[FSM] Switched to PAD MODE (Flight monitoring active).\r\n");
     #endif
+    return true;
 }
 
-void state_machine_arm(void) {
+bool state_machine_arm(void) {
     if (current_state == STATE_SAFE) {
         #if ENABLE_USB_DEBUG
         printf("[FSM] BLOCKED: Cannot arm in SAFE MODE. Send 'm' or 'PAD' first.\r\n");
         #endif
-        return;
+        return false;
+    }
+    if (state_machine_is_in_flight()) {
+        #if ENABLE_USB_DEBUG
+        printf("[FSM] BLOCKED: Cannot re-arm while in flight!\r\n");
+        #endif
+        return false;
     }
     if (current_state == STATE_PAD_IDLE) {
         system_armed = true;
         #if ENABLE_USB_DEBUG
         printf("[FSM] Rocket is ARMED and ready for launch.\r\n");
         #endif
+        return true;
     }
+    return false;
 }
 
-void state_machine_disarm(void) {
+bool state_machine_disarm(void) {
+    if (state_machine_is_in_flight()) {
+        #if ENABLE_USB_DEBUG
+        printf("[FSM] BLOCKED: Cannot disarm rocket while in flight or landed!\r\n");
+        #endif
+        return false;
+    }
     system_armed = false;
     #if ENABLE_USB_DEBUG
     printf("[FSM] Rocket is DISARMED.\r\n");
     #endif
+    return true;
 }
 
 bool state_machine_is_armed(void) {

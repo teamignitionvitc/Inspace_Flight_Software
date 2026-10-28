@@ -21,11 +21,12 @@ void state_machine_update(const sensor_data_t *sensor_data);
 flight_state_t state_machine_get_state(void);
 const char* state_machine_get_state_name(flight_state_t state);
 
-void state_machine_arm(void);
-void state_machine_disarm(void);
+bool state_machine_arm(void);
+bool state_machine_disarm(void);
 bool state_machine_is_armed(void);
-void state_machine_set_safe_mode(void);
-void state_machine_set_pad_mode(void);
+bool state_machine_is_in_flight(void);
+bool state_machine_set_safe_mode(void);
+bool state_machine_set_pad_mode(void);
 void state_machine_restore(flight_state_t state, bool armed, bool apogee, bool deployed);
 bool state_machine_is_parachute_deployed(void);
 
