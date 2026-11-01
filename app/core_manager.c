@@ -109,11 +109,19 @@ static void core1_entry(void) {
     logger_init();
     #endif
     telemetry_init();
+
+    // Transmit an immediate boot beacon to Power Stack via Inter-Pico UART
+    #if ENABLE_LORA
+    const char *boot_beacon = "$S,0,SENSOR_STACK_ONLINE\r\n";
+    hal_uart_write(LORA_UART_INST, (const uint8_t*)boot_beacon, 26);
+    printf("[Core 1] Inter-Pico link online (UART1 on GP%d TX). Sent boot beacon.\r\n", PIN_INTER_PICO_TX);
+    #endif
     
     // Command reception buffer
     static char cmd_buf[32];
     static size_t cmd_len = 0;
     static uint32_t last_char_time = 0;
+    static uint32_t last_tx_log_time = 0;
 
     while (true) {
         uint32_t now = to_ms_since_boot(get_absolute_time());
@@ -136,6 +144,7 @@ static void core1_entry(void) {
                 }
                 #endif
                 hal_uart_write(LORA_UART_INST, (const uint8_t*)evt_buf, evt_len);
+                printf("[Core 1] Event downlinked to Power Stack: %s\r\n", evt.message);
                 #endif
             }
             core1_heartbeat_ms = to_ms_since_boot(get_absolute_time());
@@ -147,6 +156,11 @@ static void core1_entry(void) {
             // Transmit binary packet over LoRa (telemetry_send checks AUX pin)
             #if ENABLE_LORA
             telemetry_send(&packet);
+            if (now - last_tx_log_time >= 1000) {
+                last_tx_log_time = now;
+                printf("[Core 1 Inter-Pico TX] Transmitted 100B telemetry #%u on GP%d to Power Stack\r\n",
+                       packet.seq, PIN_INTER_PICO_TX);
+            }
             #endif
             core1_heartbeat_ms = to_ms_since_boot(get_absolute_time());
 

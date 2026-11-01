@@ -7,8 +7,8 @@ Firmware Role    : Telemetry Transceiver, Command Bridge, Battery Monitor,
                    Backup Sensor Fusion, and Parachute Deployment MOSFET Driver.
 
 Inter-Pico Wiring (Between Sensor Stack Pico and Power Stack Pico):
-  Sensor Stack GP0 (UART0 TX)  -->  Power Stack GP5 (UART1 RX)
-  Sensor Stack GP1 (UART0 RX)  <--  Power Stack GP4 (UART1 TX)
+  Sensor Stack GP8 (UART1 TX)  -->  Power Stack GP5 (UART1 RX)
+  Sensor Stack GP9 (UART1 RX)  <--  Power Stack GP4 (UART1 TX)
   GND                          <--  GND
 
 LoRa Transceiver Wiring (E220 / E32 Module on Power Stack Pico):
@@ -31,6 +31,7 @@ Actuators & Sensors on Power Stack:
 import time
 import struct
 import machine
+import _thread
 from machine import Pin, UART, ADC, I2C
 
 # =============================================================================
@@ -47,8 +48,8 @@ PIN_LORA_MODE    = 13     # GP13 -> E220 M0 & M1 (tied to same pin)
 # 2. Inter-Pico Sensor Stack Link (UART 1)
 SENSOR_UART_ID   = 1
 SENSOR_BAUDRATE  = 115200 # High-speed link to Sensor Stack Pico
-PIN_SENSOR_TX    = 4      # GP4 (TX) -> Sensor Stack GP1 (RX)
-PIN_SENSOR_RX    = 5      # GP5 (RX) <- Sensor Stack GP0 (TX)
+PIN_SENSOR_TX    = 4      # GP4 (TX) -> Sensor Stack GP9 (RX)
+PIN_SENSOR_RX    = 5      # GP5 (RX) <- Sensor Stack GP8 (TX)
 
 # 3. Recovery MOSFET Gate Pin
 PIN_RECOVERY_MOSFET = 15  # GP15 (Active HIGH)
@@ -266,94 +267,221 @@ def read_battery_current():
 
 
 # =============================================================================
-# MAIN RELAY LOOP (DOWNLINK, UPLINK & SENSOR FUSION)
+# THREAD SYNCHRONIZATION & METRICS
+# =============================================================================
+uart_sensor_lock = _thread.allocate_lock()
+
+# Shared telemetry & bridge counters
+rx_sensor_bytes = 0
+tx_lora_bytes = 0
+rx_lora_bytes = 0
+tx_lora_packets = 0
+
+def send_to_sensor_stack(data):
+    """Thread-safe write to Sensor Stack Pico."""
+    with uart_sensor_lock:
+        uart_sensor.write(data)
+
+
+# Flight state names for telemetry decoding
+STATE_NAMES = {
+    0: "BOOT", 1: "SAFE", 2: "PAD_IDLE", 3: "POWERED_ASCENT",
+    4: "COAST", 5: "APOGEE", 6: "PAYLOAD_SEPARATION", 7: "DESCENT",
+    8: "LANDED"
+}
+
+def print_sensor_rx_data(data):
+    """Prints sensor stack payload to serial console immediately for validation."""
+    if not data:
+        return
+
+    # 1. Check if payload is ASCII text (e.g. $S event strings, ACKs)
+    try:
+        text = data.decode('utf-8')
+        if all(32 <= ord(c) < 127 or c in '\r\n\t' for c in text):
+            for line in text.splitlines():
+                line = line.strip()
+                if line:
+                    print(">>> [SENSOR STACK RX] ASCII: %s" % line)
+            return
+    except Exception:
+        pass
+
+    # 2. Check if payload contains binary telemetry packet (100 bytes)
+    if len(data) >= 36:
+        try:
+            ts, state, flags, seq, alt, vel, accel, roll, pitch, yaw = struct.unpack('<IBBHffffff', data[:36])
+            state_str = STATE_NAMES.get(state, "STATE_%d" % state)
+            print(">>> [SENSOR STACK RX] TELEMETRY #%d | Time:%dms | State:%s | Alt:%.2fm | Vel:%.2fm/s | R:%.1f P:%.1f Y:%.1f (%d B)" % (
+                seq, ts, state_str, alt, vel, roll, pitch, yaw, len(data)
+            ))
+            return
+        except Exception:
+            pass
+
+    # 3. Fallback: Print raw hex bytes
+    hex_preview = " ".join(["%02X" % b for b in data[:32]])
+    print(">>> [SENSOR STACK RX] RAW (%d B): %s%s" % (
+        len(data), hex_preview, "..." if len(data) > 32 else ""
+    ))
+
+
+def print_lora_rx_data(data):
+    """Prints LoRa ground station payload to serial console immediately for validation."""
+    if not data:
+        return
+    try:
+        text = data.decode('utf-8').strip()
+        print("<<< [LORA GROUND RX] CMD: '%s' (%d bytes)" % (text, len(data)))
+    except Exception:
+        hex_preview = " ".join(["%02X" % b for b in data])
+        print("<<< [LORA GROUND RX] RAW (%d bytes): %s" % (len(data), hex_preview))
+
+
+# =============================================================================
+# CORE 1: BACKGROUND SENSOR FUSION, BATTERY ADC & DIAGNOSTIC HEARTBEAT
 # =============================================================================
 
-print("[System] Power Stack Bridge Running!")
-print("[System] Relaying Telemetry: Sensor Stack (GP4/5) -> LoRa (GP0/1)")
-print("[System] Relaying Commands : LoRa (GP0/1) -> Sensor Stack (GP4/5)")
-print("-" * 60)
+def core1_worker():
+    """Core 1 handles ADC battery monitoring, backup sensors, and status heartbeat."""
+    print("[Core 1] Background worker started on secondary CPU core!")
 
-sensor_rx_buf = bytearray()
-last_pwr_send_ms = time.ticks_ms()
-counter = 0
+    heartbeat_time = time.ticks_ms()
+    pwr_time = time.ticks_ms()
 
-while True:
-    now = time.ticks_ms()
+    while True:
+        now = time.ticks_ms()
 
-    # 1. Update MOSFET safety cutoff timer
-    recovery_mosfet.update()
+        # 1. Enforce MOSFET automatic cutoff (100 Hz)
+        recovery_mosfet.update()
 
-    # -------------------------------------------------------------------------
-    # 2. DOWNLINK RELAY: Read from Sensor Stack (UART1 GP4/5) -> Send to LoRa (UART0 GP0/1)
-    # -------------------------------------------------------------------------
-    if uart_sensor.any():
-        chunk = uart_sensor.read()
-        if chunk:
-            sensor_rx_buf.extend(chunk)
+        # 2. 5 Hz: Sample Battery & Backup Sensors and stream $PWR to Sensor Stack
+        if time.ticks_diff(now, pwr_time) >= 200:
+            pwr_time = now
+            vbat = read_battery_voltage()
+            curr = read_battery_current()
 
-            # Check if internal deployment command is received from Sensor Stack
-            if b"$DEPLOY,1" in sensor_rx_buf:
-                recovery_mosfet.deploy()
-                # Remove command from buffer so it's not repeatedly triggered
-                sensor_rx_buf = sensor_rx_buf.replace(b"$DEPLOY,1\r\n", b"").replace(b"$DEPLOY,1", b"")
-            elif b"$DEPLOY,0" in sensor_rx_buf:
-                recovery_mosfet.disarm()
-                sensor_rx_buf = sensor_rx_buf.replace(b"$DEPLOY,0\r\n", b"").replace(b"$DEPLOY,0", b"")
+            press, temp, alt = 0.0, 0.0, 0.0
+            if bmp280 and bmp280.ok:
+                try:
+                    press, temp, alt = bmp280.read()
+                except Exception:
+                    pass
 
-            # Forward telemetry data to LoRa ground station when E220 is ready
-            if len(sensor_rx_buf) > 0:
-                # Wait until E220 AUX is HIGH (ready), with 40ms timeout to prevent locking
-                aux_start = time.ticks_ms()
-                while aux.value() == 0 and time.ticks_diff(time.ticks_ms(), aux_start) < 40:
-                    time.sleep_ms(2)
+            ax, ay, az, gx, gy, gz = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+            if mpu6050 and mpu6050.ok:
+                try:
+                    ax, ay, az, gx, gy, gz = mpu6050.read()
+                except Exception:
+                    pass
 
-                if aux.value() == 1:
-                    # Write buffered telemetry to LoRa module
-                    uart_lora.write(sensor_rx_buf)
-                    led.toggle()
-                    counter += 1
-                    sensor_rx_buf = bytearray()
-                elif len(sensor_rx_buf) > 512:
-                    # Prevent unbounded buffer growth if radio is disconnected
-                    sensor_rx_buf = sensor_rx_buf[-256:]
+            pwr_msg = "$PWR,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.1f,%.2f,%.2f\r\n" % (
+                vbat, curr, ax, ay, az, gx, gy, gz, press, temp, alt
+            )
+            try:
+                send_to_sensor_stack(pwr_msg.encode())
+            except Exception as e:
+                print("[Core 1] Error sending $PWR to Sensor Stack:", e)
 
-    # -------------------------------------------------------------------------
-    # 3. UPLINK RELAY: Read Ground Commands from LoRa (UART0 GP0/1) -> Send to Sensor Stack (UART1 GP4/5)
-    # -------------------------------------------------------------------------
-    if uart_lora.any():
-        cmd_chunk = uart_lora.read()
-        if cmd_chunk:
-            # Forward command characters directly to Sensor Stack Pico
-            uart_sensor.write(cmd_chunk)
-            print("[LoRa Uplink] Command received from Ground Station -> Forwarded to Sensor Stack:", cmd_chunk)
-            led.toggle()
+        # 3. 1 Hz Diagnostic Heartbeat
+        if time.ticks_diff(now, heartbeat_time) >= 1000:
+            heartbeat_time = now
+            vbat_now = read_battery_voltage()
+            aux_val = aux.value()
+            mosfet_state = "FIRING" if recovery_mosfet.is_active else "IDLE"
+            print("[Power Stack 1Hz Heartbeat] Sensor RX: %d B | LoRa TX: %d B (%d pkts) | LoRa RX: %d B | AUX: %s | VBat: %.2fV | MOSFET: %s" % (
+                rx_sensor_bytes, tx_lora_bytes, tx_lora_packets, rx_lora_bytes,
+                "READY(1)" if aux_val == 1 else "BUSY(0)", vbat_now, mosfet_state
+            ))
 
-    # -------------------------------------------------------------------------
-    # 4. PERIODIC BACKUP SENSOR & BATTERY TELEMETRY (Every 200ms = 5 Hz)
-    # -------------------------------------------------------------------------
-    if time.ticks_diff(now, last_pwr_send_ms) >= 200:
-        last_pwr_send_ms = now
+        time.sleep_ms(10)
 
-        # Read battery telemetry
-        vbat = read_battery_voltage()
-        curr = read_battery_current()
 
-        # Read backup sensors
-        press, temp, alt = 0.0, 0.0, 0.0
-        if bmp280 and bmp280.ok:
-            press, temp, alt = bmp280.read()
+# =============================================================================
+# CORE 0: REAL-TIME TELEMETRY & COMMAND TRANSCEIVER BRIDGE
+# =============================================================================
 
-        ax, ay, az, gx, gy, gz = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
-        if mpu6050 and mpu6050.ok:
-            ax, ay, az, gx, gy, gz = mpu6050.read()
+def core0_main():
+    """Core 0 handles real-time UART streaming between Sensor Stack and LoRa."""
+    global rx_sensor_bytes, tx_lora_bytes, rx_lora_bytes, tx_lora_packets
 
-        # Format $PWR packet for Sensor Stack ingestion and failover:
-        # $PWR,vbat,curr,ax,ay,az,gx,gy,gz,press,temp,alt\r\n
-        pwr_msg = "$PWR,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.1f,%.2f,%.2f\r\n" % (
-            vbat, curr, ax, ay, az, gx, gy, gz, press, temp, alt
-        )
-        uart_sensor.write(pwr_msg.encode())
+    print("[Core 0] Primary transceiver bridge active on Core 0!")
+    print("[System] Relaying Telemetry: Sensor Stack (GP4/5) -> LoRa (GP0/1)")
+    print("[System] Relaying Commands : LoRa (GP0/1) -> Sensor Stack (GP4/5)")
+    print("-" * 60)
 
-    # Fast non-blocking loop throttle
-    time.sleep_ms(2)
+    sensor_rx_buf = bytearray()
+
+    while True:
+        # ---------------------------------------------------------------------
+        # 1. RECEIVE FROM SENSOR STACK (UART1 GP5 RX) -> PRINT & FORWARD TO LORA (UART0 GP0 TX)
+        # ---------------------------------------------------------------------
+        if uart_sensor.any():
+            chunk = uart_sensor.read()
+            if chunk:
+                rx_sensor_bytes += len(chunk)
+
+                # PRINT TO SERIAL IMMEDIATELY FOR LIVE VALIDATION
+                print_sensor_rx_data(chunk)
+
+                # Check for parachute recovery deploy commands
+                if b"$DEPLOY,1" in chunk:
+                    recovery_mosfet.deploy()
+                    chunk = chunk.replace(b"$DEPLOY,1\r\n", b"").replace(b"$DEPLOY,1", b"")
+                elif b"$DEPLOY,0" in chunk:
+                    recovery_mosfet.disarm()
+                    chunk = chunk.replace(b"$DEPLOY,0\r\n", b"").replace(b"$DEPLOY,0", b"")
+
+                if len(chunk) > 0:
+                    sensor_rx_buf.extend(chunk)
+
+        # ---------------------------------------------------------------------
+        # 2. TRANSMIT TO LORA GROUND STATION
+        # ---------------------------------------------------------------------
+        if len(sensor_rx_buf) > 0:
+            # Check AUX status (wait up to 25ms for E220 transceiver to be ready)
+            aux_start = time.ticks_ms()
+            while aux.value() == 0 and time.ticks_diff(time.ticks_ms(), aux_start) < 25:
+                time.sleep_ms(1)
+
+            # Transmit to LoRa (even if AUX timed out, don't stall permanently!)
+            try:
+                uart_lora.write(sensor_rx_buf)
+                tx_lora_bytes += len(sensor_rx_buf)
+                tx_lora_packets += 1
+                led.toggle()
+                sensor_rx_buf = bytearray()
+            except Exception as e:
+                print("[Core 0] LoRa TX Error:", e)
+                sensor_rx_buf = bytearray()
+
+        # ---------------------------------------------------------------------
+        # 3. RECEIVE FROM LORA (UART0 GP1 RX) -> PRINT & FORWARD TO SENSOR STACK (UART1 GP4 TX)
+        # ---------------------------------------------------------------------
+        if uart_lora.any():
+            cmd_chunk = uart_lora.read()
+            if cmd_chunk:
+                rx_lora_bytes += len(cmd_chunk)
+
+                # PRINT TO SERIAL IMMEDIATELY FOR LIVE VALIDATION
+                print_lora_rx_data(cmd_chunk)
+
+                # Forward ground command to Sensor Stack Pico
+                send_to_sensor_stack(cmd_chunk)
+                led.toggle()
+
+        time.sleep_ms(1)
+
+
+# =============================================================================
+# LAUNCH MULTI-CORE TASKS
+# =============================================================================
+
+print("[System] Spawning Core 1 background task...")
+_thread.start_new_thread(core1_worker, ())
+time.sleep_ms(100)
+
+print("[System] Launching Core 0 real-time bridge...")
+core0_main()
+
+

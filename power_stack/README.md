@@ -9,8 +9,8 @@ Firmware for the **Power Stack Pico** running MicroPython. It provides bidirecti
 ### A. Inter-Pico Link (Sensor Stack Pico $\longleftrightarrow$ Power Stack Pico)
 | Sensor Stack Pico Pin | Power Stack Pico Pin | Signal Function | Description |
 | :--- | :--- | :--- | :--- |
-| **GP0** (Pin 1) | **GP5** (Pin 7) | Sensor TX $\to$ Power RX | Sensor Stack telemetry & deploy commands |
-| **GP1** (Pin 2) | **GP4** (Pin 6) | Sensor RX $\leftarrow$ Power TX | Uplink telecommands & backup sensor data |
+| **GP8** (Pin 11, UART1 TX) | **GP5** (Pin 7, UART1 RX) | Sensor TX $\to$ Power RX | Sensor Stack telemetry & deploy commands |
+| **GP9** (Pin 12, UART1 RX) | **GP4** (Pin 6, UART1 TX) | Sensor RX $\leftarrow$ Power TX | Uplink telecommands & backup sensor data |
 | **GND** (Pin 3/8/38) | **GND** (Pin 3/8/38) | Common Ground | Essential reference ground |
 
 ### B. E220 / E32 LoRa Transceiver Wiring (Power Stack Pico)
@@ -47,12 +47,12 @@ Firmware for the **Power Stack Pico** running MicroPython. It provides bidirecti
 ## 3. How It Operates
 
 ### 1. Telemetry Downlink Relay
-- The Sensor Stack Pico outputs telemetry packets and `$S,...` event strings via GP0 at 115200 baud.
+- The Sensor Stack Pico outputs telemetry packets and `$S,...` event strings via GP8 at 115200 baud.
 - The Power Stack Pico receives them on GP5, checks LoRa AUX status (GP10), and transmits them over LoRa (GP0/1) at 9600 baud to the ground station.
 
 ### 2. Telecommand Uplink Relay
 - When ground sends a command (e.g. `A` for ARM, `D` for DISARM, `M` for PAD mode, `W` for WIPE cache), the LoRa module receives it.
-- The Power Stack Pico reads it from GP1 and immediately writes it via GP4 to the Sensor Stack Pico's GP1.
+- The Power Stack Pico reads it from GP1 and immediately writes it via GP4 to the Sensor Stack Pico's GP9.
 - The Sensor Stack executes the command within 10ms.
 
 ### 3. Safety State Lockout Enforcement

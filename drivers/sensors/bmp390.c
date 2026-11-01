@@ -272,8 +272,8 @@ bool bmp390_init(void)
 
     uint8_t addresses[] =
     {
-        0x76,
-        0x77
+        0x77,
+        0x76
     };
 
 
@@ -294,7 +294,7 @@ bool bmp390_init(void)
 
 
         // ----------------------------------------------------
-        // Try BMP390 first
+        // Try BMP390 / BMP388 first
         // ----------------------------------------------------
 
         chip_id = 0;
@@ -305,7 +305,7 @@ bool bmp390_init(void)
                 &chip_id,
                 1) == 0)
         {
-            if (chip_id == 0x60)
+            if (chip_id == 0x60 || chip_id == 0x50 || chip_id == 0x61)
             {
                 baro_addr =
                     addr;
@@ -315,7 +315,7 @@ bool bmp390_init(void)
 
 
                 printf(
-                    "[Sensor Init] Found BMP390 "
+                    "[Sensor Init] Found BMP390/BMP388 "
                     "(ID: 0x%02X) at I2C address "
                     "0x%02X\r\n",
                     chip_id,
@@ -433,7 +433,7 @@ bool bmp390_init(void)
         }
 
 
-        if (chip_id != 0x60)
+        if (chip_id != 0x60 && chip_id != 0x50 && chip_id != 0x61)
         {
             printf(
                 "[Sensor Init] BMP390 ID mismatch: "

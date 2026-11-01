@@ -2,6 +2,7 @@
 #include "hal/hal_i2c.h"
 #include "hal/hal_timer.h"
 #include "config/board_config.h"
+#include <stdio.h>
 
 // BNO055 Registers
 #define REG_CHIP_ID          0x00
@@ -29,65 +30,95 @@ bool bno055_init(void) {
         // Fall back to alternative address 0x29
         bno055_addr = 0x29;
         if (hal_i2c_read_reg(bno055_addr, REG_CHIP_ID, &chip_id, 1) != 0 || chip_id != 0xA0) {
+            printf("[BNO055] Device not found at 0x28 or 0x29 (ID: 0x%02X)\n", chip_id);
             return false;
         }
     }
     
+    // 1. Ensure Page 0 is selected
+    uint8_t page_zero = 0x00;
+    hal_i2c_write_reg(bno055_addr, 0x07, &page_zero, 1);
+    hal_timer_delay_ms(10);
+
     // 2. Set to CONFIG mode
     uint8_t mode = MODE_CONFIG;
     hal_i2c_write_reg(bno055_addr, REG_OPR_MODE, &mode, 1);
-    hal_timer_delay_ms(20);
+    hal_timer_delay_ms(30);
     
     // 3. Reset the sensor
     uint8_t reset_val = 0x20; // SYS_TRIGGER bit 5 reset
     hal_i2c_write_reg(bno055_addr, REG_SYS_TRIGGER, &reset_val, 1);
-    hal_timer_delay_ms(700); // Allow sensor time to boot up
+    hal_timer_delay_ms(50);
     
-    // 4. Verify connection again after reset
-    if (hal_i2c_read_reg(bno055_addr, REG_CHIP_ID, &chip_id, 1) != 0 || chip_id != 0xA0) {
+    // 4. Poll until sensor finishes power-on self-test and reports Chip ID 0xA0 (up to 1000ms)
+    bool booted = false;
+    for (int retry = 0; retry < 30; retry++) {
+        hal_timer_delay_ms(30);
+        chip_id = 0;
+        if (hal_i2c_read_reg(bno055_addr, REG_CHIP_ID, &chip_id, 1) == 0 && chip_id == 0xA0) {
+            booted = true;
+            break;
+        }
+    }
+    if (!booted) {
+        printf("[BNO055] Boot timeout after reset (ID: 0x%02X)\n", chip_id);
         return false;
     }
     
-    // 5. Select Units (m/s^2, degrees, deg/s, Euler format)
-    uint8_t units = 0x00; // m/s^2, degrees, deg/s
-    hal_i2c_write_reg(bno055_addr, REG_UNIT_SEL, &units, 1);
+    // 5. Select Normal Power Mode and Page 0
+    uint8_t pwr_mode = 0x00;
+    hal_i2c_write_reg(bno055_addr, REG_PWR_MODE, &pwr_mode, 1);
+    hal_timer_delay_ms(20);
+    hal_i2c_write_reg(bno055_addr, 0x07, &page_zero, 1);
     hal_timer_delay_ms(10);
     
-    // 6. Set to NDOF (9-DOF Sensor Fusion Mode)
+    // 6. Select Units (m/s^2, degrees, deg/s, Euler format)
+    uint8_t units = 0x00;
+    hal_i2c_write_reg(bno055_addr, REG_UNIT_SEL, &units, 1);
+    hal_timer_delay_ms(20);
+    
+    // 7. Set to NDOF (9-DOF Sensor Fusion Mode)
     mode = MODE_NDOF;
     hal_i2c_write_reg(bno055_addr, REG_OPR_MODE, &mode, 1);
-    hal_timer_delay_ms(80); // Wait for sensor fusion engine to stabilize
+    hal_timer_delay_ms(100); // Allow sensor fusion engine to stabilize
     
+    printf("[BNO055] Initialized successfully at 0x%02X\n", bno055_addr);
     return true;
 }
 
 bool bno055_read(bno055_data_t *data) {
-    uint8_t buf[24];
+    if (!data) return false;
+
+    // Burst read 26 contiguous bytes from 0x14 to 0x2D:
+    // 0x14..0x19: Gyro X, Y, Z (6 bytes)
+    // 0x1A..0x1F: Euler Heading, Roll, Pitch (6 bytes)
+    // 0x20..0x27: Quaternion W, X, Y, Z (8 bytes)
+    // 0x28..0x2D: Linear Accel X, Y, Z (6 bytes)
+    uint8_t buf[26];
+    if (hal_i2c_read_reg(bno055_addr, REG_GYR_DATA_X_LSB, buf, 26) != 0) {
+        return false;
+    }
     
-    // Read Gyro (0x14 to 0x19) - 6 bytes
-    if (hal_i2c_read_reg(bno055_addr, REG_GYR_DATA_X_LSB, buf, 6) != 0) return false;
+    // Gyro (0x14..0x19)
     int16_t raw_gyro_x = (int16_t)(buf[0] | (buf[1] << 8));
     int16_t raw_gyro_y = (int16_t)(buf[2] | (buf[3] << 8));
     int16_t raw_gyro_z = (int16_t)(buf[4] | (buf[5] << 8));
     
-    // Read Euler (0x1A to 0x1F) - 6 bytes
-    if (hal_i2c_read_reg(bno055_addr, REG_EUL_DATA_X_LSB, buf, 6) != 0) return false;
-    int16_t raw_yaw   = (int16_t)(buf[0] | (buf[1] << 8));
-    int16_t raw_roll  = (int16_t)(buf[2] | (buf[3] << 8));
-    int16_t raw_pitch = (int16_t)(buf[4] | (buf[5] << 8));
+    // Euler (0x1A..0x1F)
+    int16_t raw_yaw   = (int16_t)(buf[6]  | (buf[7] << 8));
+    int16_t raw_roll  = (int16_t)(buf[8]  | (buf[9] << 8));
+    int16_t raw_pitch = (int16_t)(buf[10] | (buf[11] << 8));
     
-    // Read Quaternions (0x20 to 0x27) - 8 bytes
-    if (hal_i2c_read_reg(bno055_addr, REG_QUA_DATA_W_LSB, buf, 8) != 0) return false;
-    int16_t raw_qw = (int16_t)(buf[0] | (buf[1] << 8));
-    int16_t raw_qx = (int16_t)(buf[2] | (buf[3] << 8));
-    int16_t raw_qy = (int16_t)(buf[4] | (buf[5] << 8));
-    int16_t raw_qz = (int16_t)(buf[6] | (buf[7] << 8));
+    // Quaternions (0x20..0x27)
+    int16_t raw_qw = (int16_t)(buf[12] | (buf[13] << 8));
+    int16_t raw_qx = (int16_t)(buf[14] | (buf[15] << 8));
+    int16_t raw_qy = (int16_t)(buf[16] | (buf[17] << 8));
+    int16_t raw_qz = (int16_t)(buf[18] | (buf[19] << 8));
     
-    // Read Linear Acceleration (0x28 to 0x2D) - 6 bytes
-    if (hal_i2c_read_reg(bno055_addr, REG_LIA_DATA_X_LSB, buf, 6) != 0) return false;
-    int16_t raw_ax = (int16_t)(buf[0] | (buf[1] << 8));
-    int16_t raw_ay = (int16_t)(buf[2] | (buf[3] << 8));
-    int16_t raw_az = (int16_t)(buf[4] | (buf[5] << 8));
+    // Linear Acceleration (0x28..0x2D)
+    int16_t raw_ax = (int16_t)(buf[20] | (buf[21] << 8));
+    int16_t raw_ay = (int16_t)(buf[22] | (buf[23] << 8));
+    int16_t raw_az = (int16_t)(buf[24] | (buf[25] << 8));
     
     // Scale values:
     data->gyro_x = (float)raw_gyro_x / 16.0f;

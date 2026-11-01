@@ -5,22 +5,47 @@
 #include <stdio.h>
 
 void hal_i2c_recover_bus(void) {
-    // 1. Set SCL as GPIO output and SDA as GPIO input
+    // 1. Initialize pins as GPIO inputs with pull-ups enabled
     gpio_init(PIN_I2C_SDA);
     gpio_init(PIN_I2C_SCL);
+    gpio_pull_up(PIN_I2C_SDA);
+    gpio_pull_up(PIN_I2C_SCL);
     gpio_set_dir(PIN_I2C_SDA, GPIO_IN);
-    gpio_set_dir(PIN_I2C_SCL, GPIO_OUT);
+    gpio_set_dir(PIN_I2C_SCL, GPIO_IN);
+    sleep_us(100);
     
-    // 2. If SDA is stuck LOW, toggle SCL clock 9 times to reset slave shift registers
-    if (gpio_get(PIN_I2C_SDA) == 0) {
-        printf("[I2C Recovery] SDA is stuck LOW. Sending 9 clock pulses on SCL...\n");
-        for (int i = 0; i < 9; i++) {
-            gpio_put(PIN_I2C_SCL, 0);
-            sleep_us(5);
-            gpio_put(PIN_I2C_SCL, 1);
-            sleep_us(5);
+    // 2. If both lines are already HIGH, the bus is idle and healthy — DO NOT TOUCH OR GLITCH THE BUS!
+    if (gpio_get(PIN_I2C_SDA) == 1 && gpio_get(PIN_I2C_SCL) == 1) {
+        return;
+    }
+    
+    // 3. SDA or SCL is stuck LOW: print recovery message and clock out stuck slave
+    printf("[I2C Recovery] Bus stuck detected (SDA=%d, SCL=%d). Clocking SCL to clear slave...\n",
+           gpio_get(PIN_I2C_SDA), gpio_get(PIN_I2C_SCL));
+    
+    gpio_set_dir(PIN_I2C_SCL, GPIO_OUT);
+    for (int i = 0; i < 16; i++) {
+        gpio_put(PIN_I2C_SCL, 0);
+        sleep_us(10);
+        gpio_put(PIN_I2C_SCL, 1);
+        sleep_us(10);
+        if (gpio_get(PIN_I2C_SDA) == 1) {
+            printf("[I2C Recovery] SDA released HIGH after %d clock pulses.\n", i + 1);
+            break;
         }
     }
+    
+    // 4. Generate clean STOP condition:
+    // Pull SCL LOW, pull SDA LOW, release SCL HIGH, release SDA HIGH
+    gpio_put(PIN_I2C_SCL, 0);
+    sleep_us(10);
+    gpio_set_dir(PIN_I2C_SDA, GPIO_OUT);
+    gpio_put(PIN_I2C_SDA, 0);
+    sleep_us(10);
+    gpio_set_dir(PIN_I2C_SCL, GPIO_IN); // Let pullup pull SCL high
+    sleep_us(10);
+    gpio_set_dir(PIN_I2C_SDA, GPIO_IN); // Let pullup pull SDA high (clean STOP)
+    sleep_us(50);
 }
 
 void hal_i2c_init(void) {
@@ -46,12 +71,18 @@ void hal_i2c_deinit(void) {
 int hal_i2c_write(uint8_t addr, const uint8_t *src, size_t len) {
     // Perform standard I2C write block with 20000us (20ms) timeout
     int result = i2c_write_timeout_us(SENSORS_I2C_INST, addr, src, len, false, 20000);
+    if (result < 0) {
+        SENSORS_I2C_INST->restart_on_next = false;
+    }
     return (result >= 0) ? 0 : result;
 }
 
 int hal_i2c_read(uint8_t addr, uint8_t *dst, size_t len) {
     // Perform standard I2C read block with 20000us (20ms) timeout
     int result = i2c_read_timeout_us(SENSORS_I2C_INST, addr, dst, len, false, 20000);
+    if (result < 0) {
+        SENSORS_I2C_INST->restart_on_next = false;
+    }
     return (result >= 0) ? 0 : result;
 }
 
@@ -73,6 +104,7 @@ int hal_i2c_read_reg(uint8_t addr, uint8_t reg, uint8_t *dst, size_t len) {
     // Write register address first (no stop bit), then read payload with 20ms timeout
     int result = i2c_write_timeout_us(SENSORS_I2C_INST, addr, &reg, 1, true, 20000);
     if (result < 0) {
+        SENSORS_I2C_INST->restart_on_next = false;
         return result;
     }
     return hal_i2c_read(addr, dst, len);

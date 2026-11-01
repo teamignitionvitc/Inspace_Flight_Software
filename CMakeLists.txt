@@ -23,6 +23,7 @@ set(SOURCES
     app/main.c
     app/core_manager.c
     hal/hal_gpio.c
+    hal/adc.c
     hal/hal_timer.c
     hal/hal_i2c.c
     hal/hal_spi.c
@@ -89,6 +90,7 @@ target_link_libraries(inspace_flight_software PRIVATE
     hardware_watchdog
     hardware_pio
     hardware_flash
+    hardware_adc
     hardware_sync
     m
 )
