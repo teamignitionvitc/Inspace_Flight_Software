@@ -59,7 +59,10 @@ bool parse_command_str(const char *str, command_t *cmd) {
         cmd->type = CMD_DISARM_SYSTEM;
         return true;
     }
-    if (strcmp(buf, "T") == 0 || strcmp(buf, "SERVO") == 0 || strcmp(buf, "SERVO_TEST") == 0 || strcmp(buf, "TEST") == 0) {
+    if (strcmp(buf, "T") == 0 || strcmp(buf, "SERVO") == 0 || strcmp(buf, "SERVO_TEST") == 0 || 
+        strcmp(buf, "TEST") == 0 || strcmp(buf, "DEPLOY") == 0 || strcmp(buf, "REC") == 0 ||
+        strcmp(buf, "F") == 0 || strcmp(buf, "FIRE") == 0 || strcmp(buf, "RECOVERY") == 0 || 
+        strcmp(buf, "CHUTE") == 0) {
         cmd->type = CMD_SERVO_TEST;
         return true;
     }
@@ -112,7 +115,7 @@ static void core1_entry(void) {
 
     // Transmit an immediate boot beacon to Power Stack via Inter-Pico UART
     #if ENABLE_LORA
-    const char *boot_beacon = "$S,0,SENSOR_STACK_ONLINE\r\n";
+    const char *boot_beacon = "$S,0,SYSTEM_ONLINE_ARMED\r\n";
     hal_uart_write(LORA_UART_INST, (const uint8_t*)boot_beacon, 26);
     printf("[Core 1] Inter-Pico link online (UART1 on GP%d TX). Sent boot beacon.\r\n", PIN_INTER_PICO_TX);
     #endif

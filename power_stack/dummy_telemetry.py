@@ -52,8 +52,8 @@ print("=" * 70)
 led = Pin(25, Pin.OUT)
 led.value(1)
 
-# 2. Recovery MOSFET Gate (GP15, Active HIGH with 3.0s safety cutoff)
-PIN_RECOVERY_MOSFET = 15
+# 2. Recovery MOSFET Gate (GP2, Active HIGH with 3.0s safety cutoff)
+PIN_RECOVERY_MOSFET = 2
 MOSFET_MAX_ON_MS    = 3000
 
 class RecoveryMOSFET:
@@ -93,10 +93,49 @@ PIN_LORA_AUX  = 10
 PIN_LORA_MODE = 13
 
 mode_pin = Pin(PIN_LORA_MODE, Pin.OUT)
-mode_pin.value(0) # Drive LOW for Normal Transparent Mode
-
 aux_pin = Pin(PIN_LORA_AUX, Pin.IN, Pin.PULL_UP)
 uart_lora = UART(0, baudrate=9600, tx=Pin(PIN_LORA_TX), rx=Pin(PIN_LORA_RX))
+
+# --- E220 POWER-ON CONFIGURATION ---
+print("[E220 Boot] Configuring to 866.125 MHz (Channel 16)...")
+CONFIG = bytes([0x00, 0x00, 0x62, 0x00, 0x10, 0x03])
+WRITE_CMD = bytes([0xC0, 0x00, 0x06]) + CONFIG
+READ_CMD = bytes([0xC1, 0x00, 0x06])
+EXPECTED = bytes([0xC1, 0x00, 0x06]) + CONFIG
+
+# Enter config mode
+mode_pin.value(1)
+time.sleep_ms(300)
+t0 = time.ticks_ms()
+while aux_pin.value() == 0 and time.ticks_diff(time.ticks_ms(), t0) < 3000:
+    time.sleep_ms(10)
+
+while uart_lora.any():
+    uart_lora.read()
+
+uart_lora.write(WRITE_CMD)
+time.sleep_ms(300)
+resp = uart_lora.read() if uart_lora.any() else b""
+
+while uart_lora.any():
+    uart_lora.read()
+uart_lora.write(READ_CMD)
+time.sleep_ms(300)
+readback = uart_lora.read() if uart_lora.any() else b""
+
+if EXPECTED in readback or EXPECTED in resp:
+    print(">>> [E220 Boot] Verified: 866.125 MHz (Channel 16), 2.4k air rate <<<")
+else:
+    print("[E220 Boot] Response:", readback.hex() if readback else "None")
+
+# Return to normal mode
+mode_pin.value(0)
+time.sleep_ms(300)
+t0 = time.ticks_ms()
+while aux_pin.value() == 0 and time.ticks_diff(time.ticks_ms(), t0) < 3000:
+    time.sleep_ms(10)
+while uart_lora.any():
+    uart_lora.read()
 
 # 4. Inter-Pico Link Setup (UART1: GP4 TX, GP5 RX @ 115200 baud)
 PIN_SENSOR_TX = 4

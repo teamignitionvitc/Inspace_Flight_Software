@@ -126,7 +126,8 @@ bool state_recovery_save(const flight_recovery_record_t *record) {
 }
 
 bool state_recovery_wipe(void) {
-    printf("[State Recovery] Wiping non-volatile recovery flash sector...\n");
+    printf("[State Recovery] Unconditionally wiping non-volatile recovery flash sector (Offset 0x%08X)...\n",
+           (unsigned int)RECOVERY_FLASH_OFFSET);
     
     multicore_lockout_start_blocking();
     uint32_t ints = save_and_disable_interrupts();
@@ -137,6 +138,21 @@ bool state_recovery_wipe(void) {
     current_page_slot = -1;
     current_seq = 0;
 
-    printf("[State Recovery] Flash recovery cache successfully erased (Clean state).\n");
-    return true;
+    // Verify all bytes in flash are 0xFF
+    const uint8_t *flash_base = (const uint8_t *)(XIP_BASE + RECOVERY_FLASH_OFFSET);
+    bool verified_clean = true;
+    for (size_t i = 0; i < FLASH_SECTOR_SIZE; i++) {
+        if (flash_base[i] != 0xFF) {
+            verified_clean = false;
+            break;
+        }
+    }
+
+    if (verified_clean) {
+        printf("[State Recovery] Flash recovery cache 100%% verified clean (All 0xFF). System reset.\n");
+    } else {
+        printf("[State Recovery] WARNING: Flash sector verification mismatch after erase!\n");
+    }
+
+    return verified_clean;
 }

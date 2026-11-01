@@ -4,7 +4,6 @@
 #include "hardware/i2c.h"
 #include "hardware/spi.h"
 #include "hardware/uart.h"
-#include "hardware/adc.h"
 
 // I2C Configuration (Sensors: BNO055, BMP390, DS3231)
 // GP4 = I2C0 SDA, GP5 = I2C0 SCL
@@ -39,9 +38,8 @@
 #define LORA_BAUDRATE        INTER_PICO_BAUDRATE
 #define PIN_LORA_M0          7
 #define PIN_LORA_M1          13
-#define PIN_LORA_AUX         3      // Unused alias when DIRECT_LORA_MODULE is 0
+#define PIN_LORA_AUX         25     // Unused alias when DIRECT_LORA_MODULE is 0
 #define PIN_BUZZER           14     // Acoustic State & Locator Buzzer (GP14, PWM Slice 7 Channel A)
-
 
 // SPI1 Configuration (SD Card Module)
 // GP10 = SPI1 SCK, GP11 = SPI1 TX (MOSI), GP12 = SPI1 RX (MISO), GP13 = CS
@@ -52,44 +50,21 @@
 #define PIN_SD_CS            13
 
 // Actuator Pin Definitions
-#define PIN_RECOVERY_MOSFET  2      // Recovery Parachute MOSFET Gate (GP2, Active HIGH)
+#define PIN_RECOVERY_MOSFET  3      // Recovery Parachute Trigger (GP3, Active HIGH)
 #define PIN_PARACHUTE_SERVO  6      // Parachute Servo on GP6 (PWM3 A)
 #define PIN_TVC_SERVO_1      18     // Moved to GP18
 #define PIN_TVC_SERVO_2      20     // Moved to GP20
 
 // Onboard / Debug LED Definitions
 #define PIN_STATUS_LED       16     // WS2812 PIO Status LED (GP16)
+#define PIN_LED_RED          27     // Discrete Debug Red LED
+#define PIN_LED_GREEN        28     // Discrete Debug Green LED
+#define PIN_LED_BLUE         29     // Discrete Debug Blue LED
 
 // Device I2C Addresses
 #define ADDR_BNO055          0x28
 #define ADDR_MPU6050         0x68
 #define ADDR_BMP390          0x77
 #define ADDR_DS3231          0x68
-
-// Secondary Ambient Sensor I2C Bus (I2C1 on GP6 SDA, GP7 SCL)
-#define AMBIENT_I2C_INST     i2c1
-#define PIN_AMB_I2C_SDA      6
-#define PIN_AMB_I2C_SCL      7
-
-// =============================================================================
-// ADC Analog Sensor Inputs (RP2040 12-bit ADC)
-// Channel Mapping: Channel = Pin - 26 (0: GP26, 1: GP27, 2: GP28, 3: GP29)
-// =============================================================================
-#define PIN_ADC_PHOTO        27     // Photodiode on GP27 (Physical Pin 32)
-#define ADC_CHAN_PHOTO       1      // ADC Channel 1
-
-#define PIN_ADC_THERMISTOR   28     // Thermistor on GP28 (Physical Pin 34)
-#define ADC_CHAN_THERMISTOR  2      // ADC Channel 2
-
-#define PIN_ADC_GUVA         29     // GUVA-S12SD UV Sensor on GP29 (Physical Pin 35)
-#define ADC_CHAN_GUVA        3      // ADC Channel 3
-
-// User aliases for convenience:
-#define photo                PIN_ADC_PHOTO
-#define PIN_PHOTODIODE       PIN_ADC_PHOTO
-#define thermistor           PIN_ADC_THERMISTOR
-#define GUVA                 PIN_ADC_GUVA
-#define PIN_GUVA             PIN_ADC_GUVA
-
 
 #endif // BOARD_CONFIG_H

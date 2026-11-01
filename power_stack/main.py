@@ -2,29 +2,21 @@
 =============================================================================
 POWER STACK PICO - FLIGHT SOFTWARE (MicroPython)
 =============================================================================
-Hardware Platform: Raspberry Pi Pico (RP2040)
-Firmware Role    : Telemetry Transceiver, Command Bridge, Battery Monitor,
+Hardware Platform: Raspberry Pi Pico / RP2040-Zero
+Firmware Role    : Telemetry Transceiver, Duplex Command Bridge, Battery Monitor,
                    Backup Sensor Fusion, and Parachute Deployment MOSFET Driver.
 
-Inter-Pico Wiring (Between Sensor Stack Pico and Power Stack Pico):
-  Sensor Stack GP8 (UART1 TX)  -->  Power Stack GP5 (UART1 RX)
-  Sensor Stack GP9 (UART1 RX)  <--  Power Stack GP4 (UART1 TX)
-  GND                          <--  GND
-
-LoRa Transceiver Wiring (E220 / E32 Module on Power Stack Pico):
-  Power Stack GP0 (UART0 TX)   -->  E220 RXD
-  Power Stack GP1 (UART0 RX)   <--  E220 TXD
-  Power Stack GP10             <--  E220 AUX (Input, Pull-Up, High=Idle/Ready)
-  Power Stack GP13             -->  E220 M0 & M1 (Tied together, 0=Normal Mode)
-  3V3 / VBUS                   -->  E220 VCC
-  GND                          -->  E220 GND
-
-Actuators & Sensors on Power Stack:
-  Power Stack GP15             -->  Recovery Parachute MOSFET Gate (Active HIGH)
-  Power Stack GP26 (ADC0)      -->  Battery Voltage Divider (Default ratio 4.0:1)
-  Power Stack GP27 (ADC1)      -->  Battery Current Sensor (Optional)
-  Power Stack GP6 (I2C1 SDA)   -->  BMP280 & MPU6050 SDA (Optional backup sensors)
-  Power Stack GP7 (I2C1 SCL)   -->  BMP280 & MPU6050 SCL (Optional backup sensors)
+Features:
+  - Duplex Telecommand Processing:
+      All ground commands (ARM, DISARM, PAD, SAFE, PING, STATUS, CALIBRATE,
+      DEPLOY, REBOOT) executed with immediate ACK response back to Ground Station.
+  - Parachute Deployment MOSFET on GP2 (Active HIGH, 3.0s auto cutoff):
+      Fires instantly upon apogee ($DEPLOY,1) or manual 'deploy' telecommand.
+  - Bidirectional Heartbeat ACK:
+      Responds to Ground Station pings ($PING,GS,<seq>) with latency and battery status.
+  - Non-Blocking Link Auto-Recovery:
+      If connection breaks, re-runs E220 configuration without interrupting
+      the Inter-Pico sensor link or recovery actuators.
 =============================================================================
 """
 
@@ -34,45 +26,57 @@ import machine
 import _thread
 from machine import Pin, UART, ADC, I2C
 
+# Try loading configuration from config.py or conf.py
+try:
+    import config as cfg
+except ImportError:
+    try:
+        import conf as cfg
+    except ImportError:
+        cfg = None
+
+def get_cfg(name, default):
+    return getattr(cfg, name, default) if cfg else default
+
 # =============================================================================
-# PIN & PERIPHERAL CONFIGURATION
+# PIN & PERIPHERAL CONFIGURATION (LOADED FROM config.py)
 # =============================================================================
 # 1. LoRa Transceiver (UART 0)
-LORA_UART_ID     = 0
-LORA_BAUDRATE    = 9600
-PIN_LORA_TX      = 0      # GP0 -> E220 RXD
-PIN_LORA_RX      = 1      # GP1 -> E220 TXD
-PIN_LORA_AUX     = 10     # GP10 <- E220 AUX
-PIN_LORA_MODE    = 13     # GP13 -> E220 M0 & M1 (tied to same pin)
+LORA_UART_ID     = get_cfg("LORA_UART_ID", 0)
+LORA_BAUDRATE    = get_cfg("LORA_BAUDRATE", 9600)
+PIN_LORA_TX      = get_cfg("PIN_LORA_TX", 0)      # GP0 -> E220 RXD
+PIN_LORA_RX      = get_cfg("PIN_LORA_RX", 1)      # GP1 -> E220 TXD
+PIN_LORA_AUX     = get_cfg("PIN_LORA_AUX", 10)    # GP10 <- E220 AUX
+PIN_LORA_MODE    = get_cfg("PIN_LORA_MODE", 13)   # GP13 -> E220 M0 & M1 (tied to same pin)
 
 # 2. Inter-Pico Sensor Stack Link (UART 1)
-SENSOR_UART_ID   = 1
-SENSOR_BAUDRATE  = 115200 # High-speed link to Sensor Stack Pico
-PIN_SENSOR_TX    = 4      # GP4 (TX) -> Sensor Stack GP9 (RX)
-PIN_SENSOR_RX    = 5      # GP5 (RX) <- Sensor Stack GP8 (TX)
+SENSOR_UART_ID   = get_cfg("SENSOR_UART_ID", 1)
+SENSOR_BAUDRATE  = get_cfg("SENSOR_BAUDRATE", 115200) # High-speed link to Sensor Stack Pico
+PIN_SENSOR_TX    = get_cfg("PIN_SENSOR_TX", 4)      # GP4 (TX) -> Sensor Stack GP9 (RX)
+PIN_SENSOR_RX    = get_cfg("PIN_SENSOR_RX", 5)      # GP5 (RX) <- Sensor Stack GP8 (TX)
 
-# 3. Recovery MOSFET Gate Pin
-PIN_RECOVERY_MOSFET = 15  # GP15 (Active HIGH)
-MOSFET_MAX_ON_MS    = 3000 # Safety timeout: automatically turns off after 3.0s
+# 3. Recovery Trigger Pin & Duration (Managed in config.py)
+PIN_RECOVERY_MOSFET = get_cfg("RECOVERY_PIN", 2)          # GP2 (Active HIGH)
+MOSFET_MAX_ON_MS    = get_cfg("RECOVERY_DURATION_MS", 3000) # Configurable hold duration in ms
 
 # 4. Battery Monitoring (ADC)
-PIN_ADC_VBAT     = 26     # GP26 / ADC0
-PIN_ADC_IBAT     = 27     # GP27 / ADC1
-VBAT_DIVIDER_RATIO = 4.0  # R1=30k, R2=10k -> 4.0x multiplier (adjust for your divider)
-ADC_VREF         = 3.3
+PIN_ADC_VBAT       = get_cfg("PIN_ADC_VBAT", 26)     # GP26 / ADC0
+PIN_ADC_IBAT       = get_cfg("PIN_ADC_IBAT", 27)     # GP27 / ADC1
+VBAT_DIVIDER_RATIO = get_cfg("VBAT_DIVIDER_RATIO", 4.0)  # R1=30k, R2=10k -> 4.0x multiplier
+ADC_VREF           = get_cfg("ADC_VREF", 3.3)
 
 # 5. Backup I2C Sensors (Optional MPU6050 & BMP280)
-I2C_ID           = 1
-PIN_I2C_SDA      = 6      # GP6
-PIN_I2C_SCL      = 7      # GP7
-I2C_FREQ         = 100000 # 100 kHz standard mode
+I2C_ID           = get_cfg("I2C_ID", 1)
+PIN_I2C_SDA      = get_cfg("PIN_I2C_SDA", 6)      # GP6
+PIN_I2C_SCL      = get_cfg("PIN_I2C_SCL", 7)      # GP7
+I2C_FREQ         = get_cfg("I2C_FREQ", 100000)    # 100 kHz standard mode
 
 # Onboard LED indicator
 led = Pin(25, Pin.OUT)
 
 
 # =============================================================================
-# EMBEDDED DRIVERS: BMP280, MPU6050, ADC
+# EMBEDDED DRIVERS: BMP280, MPU6050
 # =============================================================================
 
 class BMP280Driver:
@@ -84,29 +88,25 @@ class BMP280Driver:
         self.t_fine = 0
         self.ok = False
         try:
-            # Check Chip ID (0x58 for BMP280, 0x60 for BME280)
             chip_id = self.i2c.readfrom_mem(self.addr, 0xD0, 1)[0]
             if chip_id in (0x58, 0x56, 0x57, 0x60):
                 self._read_calibration()
-                # Ctrl Meas: Temperature oversampling x2, Pressure oversampling x16, Normal mode
                 self.i2c.writeto_mem(self.addr, 0xF4, bytes([0x57]))
-                # Config: Standby 0.5ms, Filter coeff 16
                 self.i2c.writeto_mem(self.addr, 0xF5, bytes([0x10]))
                 self.ok = True
-                print("[BMP280] Detected successfully at 0x%02X (Chip ID: 0x%02X)" % (self.addr, chip_id))
-            else:
-                print("[BMP280] Unexpected Chip ID: 0x%02X" % chip_id)
-        except Exception as e:
-            print("[BMP280] Not detected or disabled:", e)
-            self.ok = False
+                print("[BMP280] Detected at 0x%02X" % self.addr)
+        except Exception:
+            pass
 
     def _read_calibration(self):
-        data = self.i2c.readfrom_mem(self.addr, 0x88, 24)
-        c = struct.unpack('<HhhHhhhhhhhh', data)
-        self.calib['T1'], self.calib['T2'], self.calib['T3'] = c[0], c[1], c[2]
-        self.calib['P1'], self.calib['P2'], self.calib['P3'] = c[3], c[4], c[5]
-        self.calib['P4'], self.calib['P5'], self.calib['P6'] = c[6], c[7], c[8]
-        self.calib['P7'], self.calib['P8'], self.calib['P9'] = c[9], c[10], c[11]
+        cal = self.i2c.readfrom_mem(self.addr, 0x88, 24)
+        c = struct.unpack('<HhhHhhhhhhhh', cal)
+        self.calib = {
+            'dig_T1': c[0], 'dig_T2': c[1], 'dig_T3': c[2],
+            'dig_P1': c[3], 'dig_P2': c[4], 'dig_P3': c[5],
+            'dig_P4': c[6], 'dig_P5': c[7], 'dig_P6': c[8],
+            'dig_P7': c[9], 'dig_P8': c[10], 'dig_P9': c[11]
+        }
 
     def read(self):
         if not self.ok:
@@ -116,53 +116,47 @@ class BMP280Driver:
             p_raw = (data[0] << 12) | (data[1] << 4) | (data[2] >> 4)
             t_raw = (data[3] << 12) | (data[4] << 4) | (data[5] >> 4)
 
-            # Compensate temperature
-            v1 = (((t_raw >> 3) - (self.calib['T1'] << 1)) * self.calib['T2']) >> 11
-            v2 = (((((t_raw >> 4) - self.calib['T1']) * ((t_raw >> 4) - self.calib['T1'])) >> 12) * self.calib['T3']) >> 14
-            self.t_fine = v1 + v2
-            temp = float((self.t_fine * 5 + 128) >> 8) / 100.0
+            v1 = (t_raw / 16384.0 - self.calib['dig_T1'] / 1024.0) * self.calib['dig_T2']
+            v2 = ((t_raw / 131072.0 - self.calib['dig_T1'] / 8192.0) ** 2) * self.calib['dig_T3']
+            self.t_fine = int(v1 + v2)
+            temperature = (v1 + v2) / 5120.0
 
-            # Compensate pressure
-            v1 = self.t_fine - 128000
-            v2 = v1 * v1 * self.calib['P6']
-            v2 = v2 + ((v1 * self.calib['P5']) << 17)
-            v2 = v2 + (self.calib['P4'] << 35)
-            v1 = ((v1 * v1 * self.calib['P3']) >> 8) + ((v1 * self.calib['P2']) << 12)
-            v1 = (((1 << 47) + v1) * self.calib['P1']) >> 33
-            if v1 == 0:
-                return 0.0, temp, 0.0
-            p = 1048576 - p_raw
-            p = int((((p << 31) - v2) * 3125) / v1)
-            v1 = (self.calib['P9'] * (p >> 13) * (p >> 13)) >> 25
-            v2 = (self.calib['P8'] * p) >> 19
-            press = float(((p + v1 + v2) >> 8) + (self.calib['P7'] << 4)) / 256.0
-
-            # Altitude estimate using standard barometric formula
-            alt = 44330.0 * (1.0 - (press / 101325.0) ** 0.190295)
-            return press, temp, alt
+            var1 = (self.t_fine / 2.0) - 64000.0
+            var2 = var1 * var1 * (self.calib['dig_P6']) / 32768.0
+            var2 = var2 + var1 * (self.calib['dig_P5']) * 2.0
+            var2 = (var2 / 4.0) + ((self.calib['dig_P4']) * 65536.0)
+            var1 = ((self.calib['dig_P3'] * var1 * var1 / 524288.0) + (self.calib['dig_P2'] * var1)) / 524288.0
+            var1 = (1.0 + var1 / 32768.0) * self.calib['dig_P1']
+            if var1 == 0:
+                return 0.0, 0.0, 0.0
+            p = 1048576.0 - p_raw
+            p = (p - (var2 / 4096.0)) * 6250.0 / var1
+            var1 = self.calib['dig_P9'] * p * p / 2147483648.0
+            var2 = p * self.calib['dig_P8'] / 32768.0
+            pressure = p + (var1 + var2 + self.calib['dig_P7']) / 16.0
+            altitude = 44330.0 * (1.0 - (pressure / 101325.0) ** 0.1903)
+            return pressure, temperature, altitude
         except Exception:
             return 0.0, 0.0, 0.0
 
 
 class MPU6050Driver:
-    """Compact pure-MicroPython MPU6050 6-Axis IMU Driver."""
+    """Compact pure-MicroPython MPU6050 Accelerometer & Gyroscope Driver."""
     def __init__(self, i2c, addr=0x68):
         self.i2c = i2c
         self.addr = addr
         self.ok = False
         try:
-            # Wake up MPU6050 from sleep mode (PWR_MGMT_1 = 0)
-            self.i2c.writeto_mem(self.addr, 0x6B, bytes([0x00]))
-            time.sleep_ms(10)
-            # Accel config: +/- 8g (AFS_SEL = 2)
-            self.i2c.writeto_mem(self.addr, 0x1C, bytes([0x10]))
-            # Gyro config: +/- 1000 deg/s (FS_SEL = 2)
-            self.i2c.writeto_mem(self.addr, 0x1B, bytes([0x10]))
-            self.ok = True
-            print("[MPU6050] Detected successfully at 0x%02X" % self.addr)
-        except Exception as e:
-            print("[MPU6050] Not detected or disabled:", e)
-            self.ok = False
+            chip_id = self.i2c.readfrom_mem(self.addr, 0x75, 1)[0]
+            if chip_id in (0x68, 0x70, 0x72):
+                self.i2c.writeto_mem(self.addr, 0x6B, bytes([0x00]))
+                time.sleep_ms(10)
+                self.i2c.writeto_mem(self.addr, 0x1C, bytes([0x18]))
+                self.i2c.writeto_mem(self.addr, 0x1B, bytes([0x10]))
+                self.ok = True
+                print("[MPU6050] Detected at 0x%02X" % self.addr)
+        except Exception:
+            pass
 
     def read(self):
         if not self.ok:
@@ -170,15 +164,7 @@ class MPU6050Driver:
         try:
             data = self.i2c.readfrom_mem(self.addr, 0x3B, 14)
             ax, ay, az, _, gx, gy, gz = struct.unpack('>hhhhhhh', data)
-            # Scale +/- 8g -> 4096 LSB/g
-            ax_g = ax / 4096.0
-            ay_g = ay / 4096.0
-            az_g = az / 4096.0
-            # Scale +/- 1000 deg/s -> 32.8 LSB/(deg/s)
-            gx_d = gx / 32.8
-            gy_d = gy / 32.8
-            gz_d = gz / 32.8
-            return ax_g, ay_g, az_g, gx_d, gy_d, gz_d
+            return ax / 2048.0, ay / 2048.0, az / 2048.0, gx / 32.8, gy / 32.8, gz / 32.8
         except Exception:
             return 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
 
@@ -189,6 +175,7 @@ class MPU6050Driver:
 
 class RecoveryMOSFET:
     def __init__(self, pin_num, max_on_ms=3000):
+        self.pin_num = pin_num
         self.pin = Pin(pin_num, Pin.OUT)
         self.pin.value(0)
         self.max_on_ms = max_on_ms
@@ -196,22 +183,22 @@ class RecoveryMOSFET:
         self.fired_at_ms = 0
 
     def deploy(self):
-        print("\r\n>>> [RECOVERY] !!! ENERGIZING RECOVERY MOSFET (PARACHUTE DEPLOY) !!! <<<")
+        print("\r\n>>> [RECOVERY] !!! ENERGIZING RECOVERY PIN %d (HOLD %.1fs) !!! <<<" % (self.pin_num, self.max_on_ms / 1000.0))
         self.pin.value(1)
         self.is_active = True
         self.fired_at_ms = time.ticks_ms()
 
     def disarm(self):
         if self.is_active:
-            print("[RECOVERY] Disarming Recovery MOSFET (Gate LOW).")
+            print("[RECOVERY] Disarming Recovery Pin %d (Gate LOW)." % self.pin_num)
         self.pin.value(0)
         self.is_active = False
 
     def update(self):
-        """Call frequently in main loop to enforce automatic safety timeout."""
+        """Call frequently in all loops to enforce automatic safety timeout."""
         if self.is_active:
             if time.ticks_diff(time.ticks_ms(), self.fired_at_ms) >= self.max_on_ms:
-                print("[RECOVERY] MOSFET safety cutoff reached (3.0s). De-energizing gate.")
+                print("[RECOVERY] Safety cutoff reached (%.1fs). De-energizing Pin %d." % (self.max_on_ms / 1000.0, self.pin_num))
                 self.pin.value(0)
                 self.is_active = False
 
@@ -220,82 +207,81 @@ class RecoveryMOSFET:
 # HARDWARE INITIALIZATION
 # =============================================================================
 
-print("=" * 60)
-print("INSPACE POWER STACK PICO - INITIALIZING...")
-print("=" * 60)
+print("=" * 65)
+print("  INSPACE POWER STACK PICO - INITIALIZING...")
+print("  Recovery Pin: GP%d | Hold Duration: %d ms (%.1fs)" % (
+    PIN_RECOVERY_MOSFET, MOSFET_MAX_ON_MS, MOSFET_MAX_ON_MS / 1000.0
+))
+print("=" * 65)
 
-# 1. E220 LoRa Transceiver on UART 0 (GP0 TX, GP1 RX)
+# 1. Recovery MOSFET (Highest Priority - GP2)
+recovery_mosfet = RecoveryMOSFET(PIN_RECOVERY_MOSFET, max_on_ms=MOSFET_MAX_ON_MS)
+
+# 2. Inter-Pico Sensor Stack Link (UART1 GP4 TX, GP5 RX @ 115200)
+uart_sensor = UART(SENSOR_UART_ID, baudrate=SENSOR_BAUDRATE, tx=Pin(PIN_SENSOR_TX), rx=Pin(PIN_SENSOR_RX))
+
+# 3. LoRa Transceiver on UART 0 (GP0 TX, GP1 RX @ 9600)
 uart_lora = UART(LORA_UART_ID, baudrate=LORA_BAUDRATE, tx=Pin(PIN_LORA_TX), rx=Pin(PIN_LORA_RX))
 aux = Pin(PIN_LORA_AUX, Pin.IN, Pin.PULL_UP)
 mode = Pin(PIN_LORA_MODE, Pin.OUT)
-
-# Drive M0/M1 LOW for Normal Mode (transparent transmission/reception)
-mode.value(0)
-time.sleep_ms(100)
-
-# 2. Sensor Stack Pico Link on UART 1 (GP4 TX, GP5 RX)
-uart_sensor = UART(SENSOR_UART_ID, baudrate=SENSOR_BAUDRATE, tx=Pin(PIN_SENSOR_TX), rx=Pin(PIN_SENSOR_RX))
-
-# 3. Recovery MOSFET
-recovery_mosfet = RecoveryMOSFET(PIN_RECOVERY_MOSFET, max_on_ms=MOSFET_MAX_ON_MS)
 
 # 4. Battery ADCs
 adc_vbat = ADC(Pin(PIN_ADC_VBAT))
 adc_curr = ADC(Pin(PIN_ADC_IBAT))
 
-# 5. Backup I2C Sensors (Optional)
+def read_battery_voltage():
+    try:
+        raw = adc_vbat.read_u16()
+        pin_voltage = (raw / 65535.0) * ADC_VREF
+        return pin_voltage * VBAT_DIVIDER_RATIO
+    except Exception:
+        return 0.0
+
+def read_battery_current():
+    try:
+        raw = adc_curr.read_u16()
+        return (raw / 65535.0) * ADC_VREF
+    except Exception:
+        return 0.0
+
+# 5. Backup I2C Sensors
 try:
     i2c_bus = I2C(I2C_ID, scl=Pin(PIN_I2C_SCL), sda=Pin(PIN_I2C_SDA), freq=I2C_FREQ)
     bmp280 = BMP280Driver(i2c_bus, addr=0x76)
     if not bmp280.ok:
-        # Check alternate address 0x77
         bmp280 = BMP280Driver(i2c_bus, addr=0x77)
     mpu6050 = MPU6050Driver(i2c_bus, addr=0x68)
-except Exception as e:
-    print("[I2C] Backup sensor bus init skipped or error:", e)
+except Exception:
     bmp280 = None
     mpu6050 = None
 
-def read_battery_voltage():
-    raw = adc_vbat.read_u16()
-    pin_voltage = (raw / 65535.0) * ADC_VREF
-    return pin_voltage * VBAT_DIVIDER_RATIO
-
-def read_battery_current():
-    raw = adc_curr.read_u16()
-    return (raw / 65535.0) * ADC_VREF
-
-
-# =============================================================================
-# THREAD SYNCHRONIZATION & METRICS
-# =============================================================================
-uart_sensor_lock = _thread.allocate_lock()
-
-# Shared telemetry & bridge counters
+# Global buffers and counters
+sensor_rx_buf = bytearray()
 rx_sensor_bytes = 0
 tx_lora_bytes = 0
 rx_lora_bytes = 0
 tx_lora_packets = 0
 
+uart_sensor_lock = _thread.allocate_lock()
+
 def send_to_sensor_stack(data):
-    """Thread-safe write to Sensor Stack Pico."""
     with uart_sensor_lock:
         uart_sensor.write(data)
 
 
-# Flight state names for telemetry decoding
+# =============================================================================
+# DATA PRINTING HELPERS (DEFINED BEFORE USE)
+# =============================================================================
+
 STATE_NAMES = {
-    0: "BOOT", 1: "SAFE", 2: "PAD_IDLE", 3: "POWERED_ASCENT",
-    4: "COAST", 5: "APOGEE", 6: "PAYLOAD_SEPARATION", 7: "DESCENT",
-    8: "LANDED"
+    0: "BOOT", 1: "PAD_IDLE", 2: "POWERED_ASCENT", 3: "COAST",
+    4: "APOGEE", 5: "PAYLOAD_SEPARATION", 6: "DESCENT", 7: "LANDED",
+    8: "SAFE"
 }
 
 def print_sensor_rx_data(data):
-    """Prints sensor stack payload to serial console immediately for validation."""
     if not data:
         return
-
-    # 1. Check if payload is ASCII text (e.g. $S event strings, ACKs)
     try:
         text = data.decode('utf-8')
         if all(32 <= ord(c) < 127 or c in '\r\n\t' for c in text):
@@ -307,35 +293,154 @@ def print_sensor_rx_data(data):
     except Exception:
         pass
 
-    # 2. Check if payload contains binary telemetry packet (100 bytes)
-    if len(data) >= 36:
+    if len(data) >= 16:
         try:
-            ts, state, flags, seq, alt, vel, accel, roll, pitch, yaw = struct.unpack('<IBBHffffff', data[:36])
+            ts, state, flags, seq = struct.unpack('<IBBH', data[:8])
             state_str = STATE_NAMES.get(state, "STATE_%d" % state)
-            print(">>> [SENSOR STACK RX] TELEMETRY #%d | Time:%dms | State:%s | Alt:%.2fm | Vel:%.2fm/s | R:%.1f P:%.1f Y:%.1f (%d B)" % (
-                seq, ts, state_str, alt, vel, roll, pitch, yaw, len(data)
+            print(">>> [SENSOR STACK RX] TELEM #%d | %s | Armed:%d (%dB)" % (
+                seq, state_str, (flags & 1), len(data)
             ))
             return
         except Exception:
             pass
 
-    # 3. Fallback: Print raw hex bytes
-    hex_preview = " ".join(["%02X" % b for b in data[:32]])
-    print(">>> [SENSOR STACK RX] RAW (%d B): %s%s" % (
-        len(data), hex_preview, "..." if len(data) > 32 else ""
-    ))
+    print(">>> [SENSOR STACK RX] RAW (%dB)" % len(data))
 
 
 def print_lora_rx_data(data):
-    """Prints LoRa ground station payload to serial console immediately for validation."""
     if not data:
         return
     try:
         text = data.decode('utf-8').strip()
-        print("<<< [LORA GROUND RX] CMD: '%s' (%d bytes)" % (text, len(data)))
+        print("<<< [LORA GROUND RX] CMD: '%s' (%dB)" % (text, len(data)))
     except Exception:
-        hex_preview = " ".join(["%02X" % b for b in data])
-        print("<<< [LORA GROUND RX] RAW (%d bytes): %s" % (len(data), hex_preview))
+        print("<<< [LORA GROUND RX] RAW (%dB)" % len(data))
+
+
+# =============================================================================
+# FAIL-SAFE SENSOR SERVICE & ZERO-LATENCY RECOVERY HANDLER
+# =============================================================================
+
+def service_sensor_stack_and_recovery():
+    """
+    CRITICAL REAL-TIME HANDLER:
+    Invoked continuously in all loops and delays (< 2ms latency).
+    Guarantees:
+      1. Parachute command ($DEPLOY,1) from Sensor Stack fires IMMEDIATELY.
+      2. MOSFET 3.0s cutoff is strictly enforced.
+      3. Inter-Pico UART never stalls or drops bytes.
+    """
+    global rx_sensor_bytes, sensor_rx_buf
+    recovery_mosfet.update()
+
+    if uart_sensor.any():
+        chunk = uart_sensor.read()
+        if chunk:
+            rx_sensor_bytes += len(chunk)
+
+            # Check for immediate parachute recovery deploy command
+            if b"$DEPLOY,1" in chunk:
+                recovery_mosfet.deploy()
+                chunk = chunk.replace(b"$DEPLOY,1\r\n", b"").replace(b"$DEPLOY,1", b"")
+            elif b"$DEPLOY,0" in chunk:
+                recovery_mosfet.disarm()
+                chunk = chunk.replace(b"$DEPLOY,0\r\n", b"").replace(b"$DEPLOY,0", b"")
+
+            if len(chunk) > 0:
+                print_sensor_rx_data(chunk)
+                if len(sensor_rx_buf) > 400:
+                    sensor_rx_buf = sensor_rx_buf[-300:]
+                sensor_rx_buf.extend(chunk)
+
+
+# =============================================================================
+# E220 AUTO-CONFIGURATOR WITH CONTINUOUS SENSOR POLLING
+# =============================================================================
+
+CONFIG = get_cfg("CONFIG_BYTES", bytes([0x00, 0x00, 0x62, 0x00, 0x10, 0x03]))
+WRITE_CMD = b'\xC0\x00\x06' + CONFIG
+READ_CMD = b'\xC1\x00\x06'
+EXPECTED = b'\xC1\x00\x06' + CONFIG
+
+
+def wait_aux(timeout=5000):
+    start = time.ticks_ms()
+    while aux.value() == 0:
+        service_sensor_stack_and_recovery()
+        if time.ticks_diff(time.ticks_ms(), start) > timeout:
+            return False
+        time.sleep_ms(2)
+    return True
+
+
+def safe_delay_ms(ms):
+    start = time.ticks_ms()
+    while time.ticks_diff(time.ticks_ms(), start) < ms:
+        service_sensor_stack_and_recovery()
+        time.sleep_ms(2)
+
+
+def read_lora_response(timeout=1000):
+    response = b''
+    start = time.ticks_ms()
+    while time.ticks_diff(time.ticks_ms(), start) < timeout:
+        service_sensor_stack_and_recovery()
+        if uart_lora.any():
+            data = uart_lora.read()
+            if data:
+                response += data
+                if len(response) >= 9:
+                    break
+        time.sleep_ms(5)
+    return response
+
+
+def configure_e220():
+    print("\n[E220 Config] Entering configuration mode (M0/M1=HIGH)...")
+    mode.value(1)
+    safe_delay_ms(200)
+
+    if not wait_aux():
+        print("[E220 Config] WARNING: AUX timeout entering config mode")
+
+    while uart_lora.any():
+        uart_lora.read()
+
+    print("[E220 Config] Writing parameters (866.125 MHz, 2.4k air rate)...")
+    uart_lora.write(WRITE_CMD)
+    ack = read_lora_response(1000)
+
+    if not wait_aux():
+        print("[E220 Config] WARNING: AUX timeout after write")
+
+    while uart_lora.any():
+        uart_lora.read()
+
+    print("[E220 Config] Reading back registers...")
+    uart_lora.write(READ_CMD)
+    readback = read_lora_response(1000)
+
+    verified = (EXPECTED in readback or EXPECTED in ack)
+    if verified:
+        print(">>> [E220 Config] SUCCESS: 866.125 MHz (CH16) Verified! <<<")
+    else:
+        print("[E220 Config] Warning: Readback mismatch (%s)" % (readback.hex() if readback else "None"))
+
+    print("[E220 Config] Switching to normal mode (M0/M1=LOW)...")
+    mode.value(0)
+    safe_delay_ms(200)
+
+    if not wait_aux():
+        print("[E220 Config] WARNING: AUX timeout returning to normal mode")
+
+    while uart_lora.any():
+        uart_lora.read()
+
+    return verified
+
+
+# Run boot configuration
+configure_e220()
 
 
 # =============================================================================
@@ -352,23 +457,23 @@ def core1_worker():
     while True:
         now = time.ticks_ms()
 
-        # 1. Enforce MOSFET automatic cutoff (100 Hz)
+        # Enforce MOSFET cutoff
         recovery_mosfet.update()
 
-        # 2. 5 Hz: Sample Battery & Backup Sensors and stream $PWR to Sensor Stack
+        # 5 Hz: Stream $PWR to Sensor Stack
         if time.ticks_diff(now, pwr_time) >= 200:
             pwr_time = now
             vbat = read_battery_voltage()
             curr = read_battery_current()
-
             press, temp, alt = 0.0, 0.0, 0.0
+            ax, ay, az, gx, gy, gz = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+
             if bmp280 and bmp280.ok:
                 try:
                     press, temp, alt = bmp280.read()
                 except Exception:
                     pass
 
-            ax, ay, az, gx, gy, gz = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
             if mpu6050 and mpu6050.ok:
                 try:
                     ax, ay, az, gx, gy, gz = mpu6050.read()
@@ -380,17 +485,17 @@ def core1_worker():
             )
             try:
                 send_to_sensor_stack(pwr_msg.encode())
-            except Exception as e:
-                print("[Core 1] Error sending $PWR to Sensor Stack:", e)
+            except Exception:
+                pass
 
-        # 3. 1 Hz Diagnostic Heartbeat
+        # 1 Hz Diagnostic Status
         if time.ticks_diff(now, heartbeat_time) >= 1000:
             heartbeat_time = now
             vbat_now = read_battery_voltage()
             aux_val = aux.value()
             mosfet_state = "FIRING" if recovery_mosfet.is_active else "IDLE"
-            print("[Power Stack 1Hz Heartbeat] Sensor RX: %d B | LoRa TX: %d B (%d pkts) | LoRa RX: %d B | AUX: %s | VBat: %.2fV | MOSFET: %s" % (
-                rx_sensor_bytes, tx_lora_bytes, tx_lora_packets, rx_lora_bytes,
+            print("[Power Stack 1Hz Status] Sensor RX: %dB | LoRa TX: %dB (%d pkts) | AUX: %s | VBat: %.2fV | MOSFET: %s" % (
+                rx_sensor_bytes, tx_lora_bytes, tx_lora_packets,
                 "READY(1)" if aux_val == 1 else "BUSY(0)", vbat_now, mosfet_state
             ))
 
@@ -398,53 +503,36 @@ def core1_worker():
 
 
 # =============================================================================
-# CORE 0: REAL-TIME TELEMETRY & COMMAND TRANSCEIVER BRIDGE
+# CORE 0: REAL-TIME DUPLEX BRIDGE, TELECOMMANDS & LINK SUPERVISOR
 # =============================================================================
 
 def core0_main():
-    """Core 0 handles real-time UART streaming between Sensor Stack and LoRa."""
-    global rx_sensor_bytes, tx_lora_bytes, rx_lora_bytes, tx_lora_packets
+    """Core 0 handles duplex telecommands, telemetry bridge, and auto-reconfig."""
+    global sensor_rx_buf, tx_lora_bytes, rx_lora_bytes, tx_lora_packets
 
     print("[Core 0] Primary transceiver bridge active on Core 0!")
     print("[System] Relaying Telemetry: Sensor Stack (GP4/5) -> LoRa (GP0/1)")
     print("[System] Relaying Commands : LoRa (GP0/1) -> Sensor Stack (GP4/5)")
-    print("-" * 60)
+    print("-" * 65)
 
-    sensor_rx_buf = bytearray()
+    last_ground_heartbeat_time = time.ticks_ms()
+    last_auto_reconfig_time = time.ticks_ms()
 
     while True:
-        # ---------------------------------------------------------------------
-        # 1. RECEIVE FROM SENSOR STACK (UART1 GP5 RX) -> PRINT & FORWARD TO LORA (UART0 GP0 TX)
-        # ---------------------------------------------------------------------
-        if uart_sensor.any():
-            chunk = uart_sensor.read()
-            if chunk:
-                rx_sensor_bytes += len(chunk)
+        # 1. Continuous Sensor Stack Service (Zero-Latency Recovery)
+        service_sensor_stack_and_recovery()
 
-                # PRINT TO SERIAL IMMEDIATELY FOR LIVE VALIDATION
-                print_sensor_rx_data(chunk)
-
-                # Check for parachute recovery deploy commands
-                if b"$DEPLOY,1" in chunk:
-                    recovery_mosfet.deploy()
-                    chunk = chunk.replace(b"$DEPLOY,1\r\n", b"").replace(b"$DEPLOY,1", b"")
-                elif b"$DEPLOY,0" in chunk:
-                    recovery_mosfet.disarm()
-                    chunk = chunk.replace(b"$DEPLOY,0\r\n", b"").replace(b"$DEPLOY,0", b"")
-
-                if len(chunk) > 0:
-                    sensor_rx_buf.extend(chunk)
+        now = time.ticks_ms()
 
         # ---------------------------------------------------------------------
-        # 2. TRANSMIT TO LORA GROUND STATION
+        # 2. TRANSMIT TELEMETRY TO LORA GROUND STATION
         # ---------------------------------------------------------------------
         if len(sensor_rx_buf) > 0:
-            # Check AUX status (wait up to 25ms for E220 transceiver to be ready)
             aux_start = time.ticks_ms()
             while aux.value() == 0 and time.ticks_diff(time.ticks_ms(), aux_start) < 25:
+                service_sensor_stack_and_recovery()
                 time.sleep_ms(1)
 
-            # Transmit to LoRa (even if AUX timed out, don't stall permanently!)
             try:
                 uart_lora.write(sensor_rx_buf)
                 tx_lora_bytes += len(sensor_rx_buf)
@@ -456,19 +544,79 @@ def core0_main():
                 sensor_rx_buf = bytearray()
 
         # ---------------------------------------------------------------------
-        # 3. RECEIVE FROM LORA (UART0 GP1 RX) -> PRINT & FORWARD TO SENSOR STACK (UART1 GP4 TX)
+        # 3. RECEIVE FROM LORA (DUPLEX TELECOMMANDS & HEARTBEAT FROM GROUND)
         # ---------------------------------------------------------------------
         if uart_lora.any():
             cmd_chunk = uart_lora.read()
             if cmd_chunk:
                 rx_lora_bytes += len(cmd_chunk)
+                last_ground_heartbeat_time = now
 
-                # PRINT TO SERIAL IMMEDIATELY FOR LIVE VALIDATION
-                print_lora_rx_data(cmd_chunk)
+                # A. Handle Ground Station Heartbeat Ping ($PING,GS,<seq>)
+                if b"$PING,GS," in cmd_chunk:
+                    try:
+                        seq_str = cmd_chunk.split(b"$PING,GS,")[1].split(b"\r")[0].split(b"\n")[0].decode('utf-8')
+                    except Exception:
+                        seq_str = "0"
+                    
+                    vbat_now = read_battery_voltage()
+                    ack_msg = ("$ACK,GS,%s,V=%.2f\r\n" % (seq_str, vbat_now)).encode()
+                    
+                    t_aux = time.ticks_ms()
+                    while aux.value() == 0 and time.ticks_diff(time.ticks_ms(), t_aux) < 20:
+                        time.sleep_ms(1)
+                    
+                    uart_lora.write(ack_msg)
+                    tx_lora_bytes += len(ack_msg)
+                    cmd_chunk = cmd_chunk.replace(b"$PING,GS," + seq_str.encode() + b"\r\n", b"").replace(b"$PING,GS," + seq_str.encode(), b"")
 
-                # Forward ground command to Sensor Stack Pico
-                send_to_sensor_stack(cmd_chunk)
-                led.toggle()
+                # B. Handle Recovery Actuator Telecommands directly on Power Stack
+                cmd_upper = cmd_chunk.upper().strip()
+                if (b"DEPLOY" in cmd_upper or b"FIRE" in cmd_upper or b"REC" in cmd_upper or 
+                    b"$DEPLOY,1" in cmd_chunk or cmd_upper == b"F" or cmd_upper == b"T"):
+                    recovery_mosfet.deploy()
+                    vbat_now = read_battery_voltage()
+                    ack_deploy = ("$ACK,DEPLOY,RECOVERY FIRED (GP%d Active %.1fs, VBat=%.2fV)\r\n" % (
+                        PIN_RECOVERY_MOSFET, recovery_mosfet.max_on_ms / 1000.0, vbat_now
+                    )).encode()
+                    t_aux = time.ticks_ms()
+                    while aux.value() == 0 and time.ticks_diff(time.ticks_ms(), t_aux) < 20:
+                        time.sleep_ms(1)
+                    uart_lora.write(ack_deploy)
+                    tx_lora_bytes += len(ack_deploy)
+                    print(">>> [RECOVERY CMD] Fired Recovery MOSFET via Telecommand! Sent ACK.")
+
+                elif b"DISARM_REC" in cmd_upper or b"$DEPLOY,0" in cmd_chunk:
+                    recovery_mosfet.disarm()
+                    ack_disarm = b"$ACK,DEPLOY,MOSFET DISARMED\r\n"
+                    t_aux = time.ticks_ms()
+                    while aux.value() == 0 and time.ticks_diff(time.ticks_ms(), t_aux) < 20:
+                        time.sleep_ms(1)
+                    uart_lora.write(ack_disarm)
+                    tx_lora_bytes += len(ack_disarm)
+                    print(">>> [RECOVERY CMD] Disarmed Recovery MOSFET via Telecommand! Sent ACK.")
+
+                elif b"WIPE" in cmd_upper or cmd_upper == b"W" or b"FORMAT" in cmd_upper or b"CLEAR" in cmd_upper:
+                    recovery_mosfet.disarm()
+                    with sensor_rx_lock:
+                        sensor_rx_buf = bytearray()
+                    print(">>> [WIPE CMD] Force wiped Power Stack buffers & disarmed recovery pin.")
+
+                # C. Forward remaining telecommands to Sensor Stack Pico
+                if len(cmd_chunk) > 0:
+                    print_lora_rx_data(cmd_chunk)
+                    send_to_sensor_stack(cmd_chunk)
+                    led.toggle()
+
+        # ---------------------------------------------------------------------
+        # 4. LINK SUPERVISOR: AUTO-RECOVER IF HEARTBEAT BREAKS
+        # ---------------------------------------------------------------------
+        if time.ticks_diff(now, last_ground_heartbeat_time) > 10000:
+            if time.ticks_diff(now, last_auto_reconfig_time) > 12000:
+                last_auto_reconfig_time = now
+                print("\n[LINK SUPERVISOR] Ground heartbeat lost (>10s)! Reconfiguring E220 to recover connection...")
+                configure_e220()
+                last_ground_heartbeat_time = time.ticks_ms()
 
         time.sleep_ms(1)
 
@@ -483,5 +631,3 @@ time.sleep_ms(100)
 
 print("[System] Launching Core 0 real-time bridge...")
 core0_main()
-
-

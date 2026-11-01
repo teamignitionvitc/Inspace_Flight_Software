@@ -10,8 +10,8 @@
 #include <stdio.h>
 #include <math.h>
 
-static flight_state_t current_state = STATE_SAFE;
-static bool system_armed = false;
+static flight_state_t current_state = STATE_PAD_IDLE;
+static bool system_armed = true;
 static bool parachute_deployed = false;
 static uint32_t launch_time_ms = 0;
 static uint32_t state_entry_time_ms = 0;
@@ -24,8 +24,8 @@ static int landed_samples_count = 0;
 static int tilt_samples_count = 0;
 
 void state_machine_init(void) {
-    current_state = STATE_SAFE; // Always boot into Safe Mode
-    system_armed = false;
+    current_state = STATE_PAD_IDLE; // Begin from Armed Pad Mode initially
+    system_armed = true;            // Armed immediately on power-on
     parachute_deployed = false;
     launch_time_ms = 0;
     state_entry_time_ms = hal_timer_get_ms();
@@ -97,6 +97,27 @@ bool state_machine_set_pad_mode(void) {
     printf("[FSM] Switched to PAD MODE (Flight monitoring active).\r\n");
     #endif
     return true;
+}
+
+void state_machine_force_wipe_and_reset(void) {
+    current_state = STATE_SAFE;
+    system_armed = false;
+    parachute_deployed = false;
+    launch_time_ms = 0;
+    state_entry_time_ms = hal_timer_get_ms();
+
+    launch_samples_count = 0;
+    burnout_samples_count = 0;
+    apogee_samples_count = 0;
+    landed_samples_count = 0;
+    tilt_samples_count = 0;
+
+    apogee_detect_init();
+    recovery_disarm();
+
+    #if ENABLE_USB_DEBUG
+    printf("[FSM] >>> FORCE WIPE: State Machine unconditionally reset to SAFE MODE (Disarmed) <<<\r\n");
+    #endif
 }
 
 bool state_machine_arm(void) {
@@ -337,9 +358,11 @@ void state_machine_update(const sensor_data_t *sensor_data) {
                 float peak = apogee_detect_get_peak();
                 float drop = peak - cur_alt;
                 printf("\r\n=======================================================\r\n");
-                printf("[FSM] DETECTED APOGEE (1.0m Fall Triggered)! Peak Alt: %.2fm | Current Alt: %.2fm (Drop: %.2fm)\r\n", 
-                       peak, cur_alt, drop);
+                printf("[FSM] DETECTED APOGEE (1.0m Fall Triggered)! Peak Alt: %.2fm | Current Alt: %.2fm (Drop: %.2fm)\r\n");
+                printf("[FSM] >>> FIRING RECOVERY PARACHUTE & POWER STACK PIN 2 MOSFET IMMEDIATELY! <<<\r\n");
                 printf("=======================================================\r\n\r\n");
+                parachute_deployed = true;
+                recovery_deploy_parachute();
                 transition_to(STATE_APOGEE_DETECTED);
             }
             // Backup velocity check (if Kalman enabled)
@@ -348,6 +371,9 @@ void state_machine_update(const sensor_data_t *sensor_data) {
                 if (apogee_samples_count >= APOGEE_CONSECUTIVE_SAMPLES) {
                     printf("[FSM] DETECTED APOGEE (Velocity)! Est Velocity: %.2f m/s fell below threshold %.2f m/s. Alt: %.2f m.\r\n", 
                            est_vel, APOGEE_VELOCITY_THRESHOLD_MS, cur_alt);
+                    printf("[FSM] >>> FIRING RECOVERY PARACHUTE & POWER STACK PIN 2 MOSFET IMMEDIATELY! <<<\r\n");
+                    parachute_deployed = true;
+                    recovery_deploy_parachute();
                     transition_to(STATE_APOGEE_DETECTED);
                 }
             } else {
@@ -358,23 +384,31 @@ void state_machine_update(const sensor_data_t *sensor_data) {
             if (current_state == STATE_COAST && (now - launch_time_ms >= (RECOVERY_SAFETY_TIMEOUT_S * 1000))) {
                 printf("[FSM] WARNING: Safety timeout triggered! %d seconds elapsed since launch. Forcing apogee.\r\n", 
                        RECOVERY_SAFETY_TIMEOUT_S);
+                parachute_deployed = true;
+                recovery_deploy_parachute();
                 transition_to(STATE_APOGEE_DETECTED);
             }
             break;
             
         case STATE_APOGEE_DETECTED:
-            // Wait for configured deployment delay (500ms)
+            if (!parachute_deployed) {
+                parachute_deployed = true;
+                recovery_deploy_parachute();
+            }
+            #if RECOVERY_DEPLOY_DELAY_MS > 0
             if (now - state_entry_time_ms >= RECOVERY_DEPLOY_DELAY_MS) {
-                printf("[FSM] Deployment delay of %d ms completed. Actuating separation.\r\n", 
-                       RECOVERY_DEPLOY_DELAY_MS);
                 transition_to(STATE_PAYLOAD_SEPARATION);
             }
+            #else
+            transition_to(STATE_PAYLOAD_SEPARATION);
+            #endif
             break;
             
         case STATE_PAYLOAD_SEPARATION:
-            // Actuate the deployment servo
-            parachute_deployed = true;
-            recovery_deploy_parachute();
+            if (!parachute_deployed) {
+                parachute_deployed = true;
+                recovery_deploy_parachute();
+            }
             transition_to(STATE_DESCENT);
             break;
             

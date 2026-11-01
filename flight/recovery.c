@@ -8,17 +8,19 @@
 #include "hardware/gpio.h"
 #include <stdio.h>
 
-#define RECOVERY_MOSFET_PULSE_DURATION_MS 3000 // 3.0s automatic thermal cutoff
+#ifndef RECOVERY_PULSE_DURATION_MS
+#define RECOVERY_PULSE_DURATION_MS 3000 // 3.0s automatic thermal cutoff
+#endif
 
 static bool is_deployed = false;
 static bool mosfet_active = false;
 static uint32_t mosfet_fired_at_ms = 0;
 
 void recovery_init(void) {
-    // 1. Initialize local Recovery MOSFET on GP2
+    // 1. Initialize local Recovery Trigger on GP3
     gpio_init(PIN_RECOVERY_MOSFET);
     gpio_set_dir(PIN_RECOVERY_MOSFET, GPIO_OUT);
-    gpio_put(PIN_RECOVERY_MOSFET, 0); // Keep gate pulled firmly LOW (OFF)
+    gpio_put(PIN_RECOVERY_MOSFET, 0); // Keep pin pulled firmly LOW (OFF)
 
     // 2. Initialize local Parachute Servo (GP6)
     servo_init();
@@ -37,16 +39,16 @@ void recovery_deploy_parachute(void) {
     mosfet_fired_at_ms = hal_timer_get_ms();
 
     #if ENABLE_USB_DEBUG
-    printf("[Recovery] !!! DEPLOYING PARACHUTE: Local GP2 MOSFET HIGH + Servo + Remote Power Stack MOSFET !!!\r\n");
+    printf("[Recovery] !!! DEPLOYING PARACHUTE: Local GP3 HIGH + Servo + Remote Power Stack (GP2) MOSFET !!!\r\n");
     #endif
 
-    // 1. Energize local Recovery MOSFET on GP2
+    // 1. Energize local Recovery Trigger on GP3 (Active HIGH)
     gpio_put(PIN_RECOVERY_MOSFET, 1);
 
     // 2. Actuate local parachute deployment servo (GP6)
     servo_set_parachute_angle(SERVO_DEPLOYED_ANGLE);
     
-    // 3. Command Power Stack Pico to energize remote recovery MOSFET
+    // 3. Command Power Stack Pico to energize remote recovery MOSFET (GP2)
     for (int i = 0; i < 3; i++) {
         hal_uart_write(INTER_PICO_UART_INST, (const uint8_t*)"$DEPLOY,1\r\n", 11);
     }
@@ -57,10 +59,10 @@ void recovery_disarm(void) {
     mosfet_active = false;
 
     #if ENABLE_USB_DEBUG
-    printf("[Recovery] Disarming recovery actuators (GP2 MOSFET LOW + Servo Armed + Remote MOSFET LOW).\r\n");
+    printf("[Recovery] Disarming recovery actuators (GP3 LOW + Servo Armed + Remote MOSFET LOW).\r\n");
     #endif
 
-    // 1. De-energize local Recovery MOSFET
+    // 1. De-energize local Recovery Trigger (GP3 LOW)
     gpio_put(PIN_RECOVERY_MOSFET, 0);
 
     // 2. Return servo to armed angle
@@ -71,12 +73,12 @@ void recovery_disarm(void) {
 }
 
 void recovery_update(uint32_t now_ms) {
-    // Automatic thermal cutoff: protect e-match and battery by turning off gate after 3.0 seconds
-    if (mosfet_active && (now_ms - mosfet_fired_at_ms >= RECOVERY_MOSFET_PULSE_DURATION_MS)) {
+    // Automatic thermal cutoff: protect e-match and battery by turning off gate after pulse duration
+    if (mosfet_active && (now_ms - mosfet_fired_at_ms >= RECOVERY_PULSE_DURATION_MS)) {
         gpio_put(PIN_RECOVERY_MOSFET, 0);
         mosfet_active = false;
         #if ENABLE_USB_DEBUG
-        printf("[Recovery] Local GP2 MOSFET safety cutoff reached (3.0s). Gate driven LOW.\r\n");
+        printf("[Recovery] Local GP3 safety cutoff reached. Pin driven LOW.\r\n");
         #endif
     }
 }
