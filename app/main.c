@@ -347,6 +347,9 @@ static void task_flight_critical(void) {
     buzzer_update(cur_state, state_machine_is_armed(), now);
     #endif
 
+    // Update recovery actuators and enforce MOSFET safety cutoff
+    recovery_update(now);
+
     // SAFE MODE: No flight logic, orientation estimation, or Kalman filter is running.
     // Transmit periodic "In safe Mode" telemetry event every 1 second over LoRa
     if (cur_state == STATE_SAFE) {

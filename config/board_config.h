@@ -50,10 +50,11 @@
 #define PIN_SD_MISO          12
 #define PIN_SD_CS            13
 
-// Actuator Pin Definitions (Reassigned from GP15/GP2/GP3 to avoid pin conflicts)
-#define PIN_PARACHUTE_SERVO  6      // Moved to GP6 (PWM3 A) so GP15 is dedicated to I2C1 SCL
+// Actuator Pin Definitions
+#define PIN_RECOVERY_MOSFET  2      // Recovery Parachute MOSFET Gate (GP2, Active HIGH)
+#define PIN_PARACHUTE_SERVO  6      // Parachute Servo on GP6 (PWM3 A)
 #define PIN_TVC_SERVO_1      18     // Moved to GP18
-#define PIN_TVC_SERVO_2      20     // Moved to GP20 so GP19 is dedicated to SD_CS
+#define PIN_TVC_SERVO_2      20     // Moved to GP20
 
 // Onboard / Debug LED Definitions
 #define PIN_STATUS_LED       16     // WS2812 PIO Status LED (GP16)
