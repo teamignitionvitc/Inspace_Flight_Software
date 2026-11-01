@@ -9,6 +9,7 @@
 #include "pico/stdlib.h"
 #include "pico/multicore.h"
 #include "drivers/actuators/rgb_led.h"
+#include "middleware/sensor_manager.h"
 #include <string.h>
 #include <stdio.h>
 
@@ -167,10 +168,14 @@ static void core1_entry(void) {
             if (c == '\r' || c == '\n' || c == ';') {
                 if (cmd_len > 0) {
                     cmd_buf[cmd_len] = '\0';
-                    command_t cmd = { CMD_NONE, 0 };
-                    if (parse_command_str(cmd_buf, &cmd)) {
-                        lora_cmd_exec_count++;
-                        ipc_send_command(&cmd);
+                    if (strncmp(cmd_buf, "$PWR", 4) == 0 || strncmp(cmd_buf, "$pwr", 4) == 0) {
+                        sensor_manager_ingest_power_packet(cmd_buf);
+                    } else {
+                        command_t cmd = { CMD_NONE, 0 };
+                        if (parse_command_str(cmd_buf, &cmd)) {
+                            lora_cmd_exec_count++;
+                            ipc_send_command(&cmd);
+                        }
                     }
                     cmd_len = 0;
                 }
@@ -190,10 +195,14 @@ static void core1_entry(void) {
             uint32_t elapsed = to_ms_since_boot(get_absolute_time()) - last_char_time;
             if (elapsed >= 80) {
                 cmd_buf[cmd_len] = '\0';
-                command_t cmd = { CMD_NONE, 0 };
-                if (parse_command_str(cmd_buf, &cmd)) {
-                    lora_cmd_exec_count++;
-                    ipc_send_command(&cmd);
+                if (strncmp(cmd_buf, "$PWR", 4) == 0 || strncmp(cmd_buf, "$pwr", 4) == 0) {
+                    sensor_manager_ingest_power_packet(cmd_buf);
+                } else {
+                    command_t cmd = { CMD_NONE, 0 };
+                    if (parse_command_str(cmd_buf, &cmd)) {
+                        lora_cmd_exec_count++;
+                        ipc_send_command(&cmd);
+                    }
                 }
                 cmd_len = 0;
             }

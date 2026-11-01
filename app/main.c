@@ -109,7 +109,12 @@ static void process_commands(void) {
 
         switch (cmd.type) {
             case CMD_ARM_SYSTEM:
-                if (state_machine_get_state() == STATE_SAFE) {
+                if (state_machine_is_in_flight()) {
+                    telemetry_send_ascii_event(hal_timer_get_ms(), "ARM BLOCKED: IN FLIGHT");
+                    #if ENABLE_USB_DEBUG
+                    printf("\r\n>>> [CMD NACK] Cannot ARM while rocket is in flight! <<<\r\n");
+                    #endif
+                } else if (state_machine_get_state() == STATE_SAFE) {
                     telemetry_send_ascii_event(hal_timer_get_ms(), "BLOCKED: IN SAFE MODE");
                     #if ENABLE_USB_DEBUG
                     printf("\r\n>>> [CMD NACK] Cannot ARM in Safe Mode. Send 'm' or 'PAD' first. <<<\r\n");
@@ -118,54 +123,83 @@ static void process_commands(void) {
                     // Re-zero altitude at launch pad upon arming
                     sensor_manager_calibrate_altitude();
                     kalman_init(0.0f);
-                    state_machine_arm();
-                    telemetry_send_ascii_event(hal_timer_get_ms(), "SYSTEM ARMED (ALT ZEROED)");
-                    #if ENABLE_USB_DEBUG
-                    printf("\r\n>>> [CMD ACK] SYSTEM ARMED (Altitude zeroed to 0.00m, ready for launch) <<<\r\n");
-                    #endif
+                    if (state_machine_arm()) {
+                        telemetry_send_ascii_event(hal_timer_get_ms(), "SYSTEM ARMED (ALT ZEROED)");
+                        #if ENABLE_USB_DEBUG
+                        printf("\r\n>>> [CMD ACK] SYSTEM ARMED (Altitude zeroed to 0.00m, ready for launch) <<<\r\n");
+                        #endif
+                    }
                 }
                 break;
                 
             case CMD_DISARM_SYSTEM:
-                state_machine_disarm();
-                telemetry_send_ascii_event(hal_timer_get_ms(), "SYSTEM DISARMED");
-                #if ENABLE_USB_DEBUG
-                printf("[CMD ACK] SYSTEM DISARMED\r\n");
-                #endif
+                if (state_machine_is_in_flight()) {
+                    telemetry_send_ascii_event(hal_timer_get_ms(), "DISARM BLOCKED: IN FLIGHT");
+                    #if ENABLE_USB_DEBUG
+                    printf("\r\n>>> [CMD NACK] DISARM BLOCKED: Rocket is in flight! <<<\r\n");
+                    #endif
+                } else {
+                    if (state_machine_disarm()) {
+                        telemetry_send_ascii_event(hal_timer_get_ms(), "SYSTEM DISARMED");
+                        #if ENABLE_USB_DEBUG
+                        printf("[CMD ACK] SYSTEM DISARMED\r\n");
+                        #endif
+                    }
+                }
                 break;
                 
             case CMD_SERVO_TEST:
                 // Only allow servo testing before launch (on pad or boot)
-                if (state_machine_get_state() == STATE_PAD_IDLE) {
+                if (state_machine_get_state() == STATE_PAD_IDLE && !state_machine_is_armed()) {
                     telemetry_send_ascii_event(hal_timer_get_ms(), "SERVO TEST STARTED");
                     recovery_deploy_parachute();
                     #if ENABLE_USB_DEBUG
                     printf("[CMD ACK] SERVO TEST STARTED (Parachute deployed)\r\n");
                     #endif
                 } else {
-                    telemetry_send_ascii_event(hal_timer_get_ms(), "SERVO TEST BLOCKED (IN FLIGHT)");
+                    telemetry_send_ascii_event(hal_timer_get_ms(), "SERVO TEST BLOCKED");
                     #if ENABLE_USB_DEBUG
-                    printf("[CMD NACK] SERVO TEST BLOCKED (Rocket not on pad)\r\n");
+                    printf("[CMD NACK] SERVO TEST BLOCKED (Rocket armed or in flight)\r\n");
                     #endif
                 }
                 break;
                 
             case CMD_SWITCH_TO_PAD_MODE:
-                // Calibrate all sensors (Barometer, BNO055, MPU6050) and zero filters when entering pad mode
-                sensor_manager_calibrate_all();
-                state_machine_set_pad_mode();
-                telemetry_send_ascii_event(hal_timer_get_ms(), "PAD MODE (SENSORS ZEROED)");
-                #if ENABLE_USB_DEBUG
-                printf("\r\n>>> [CMD ACK] SWITCHED TO PAD MODE (All sensors calibrated, flight loop active) <<<\r\n");
-                #endif
+                if (state_machine_is_in_flight()) {
+                    telemetry_send_ascii_event(hal_timer_get_ms(), "PAD BLOCKED: IN FLIGHT");
+                    #if ENABLE_USB_DEBUG
+                    printf("\r\n>>> [CMD NACK] SWITCH TO PAD MODE BLOCKED: Rocket is in flight! <<<\r\n");
+                    #endif
+                } else {
+                    // Calibrate all sensors (Barometer, BNO055, MPU6050) and zero filters when entering pad mode
+                    sensor_manager_calibrate_all();
+                    state_machine_set_pad_mode();
+                    telemetry_send_ascii_event(hal_timer_get_ms(), "PAD MODE (SENSORS ZEROED)");
+                    #if ENABLE_USB_DEBUG
+                    printf("\r\n>>> [CMD ACK] SWITCHED TO PAD MODE (All sensors calibrated, flight loop active) <<<\r\n");
+                    #endif
+                }
                 break;
 
             case CMD_SWITCH_TO_SAFE_MODE:
-                state_machine_set_safe_mode();
-                telemetry_send_ascii_event(hal_timer_get_ms(), "In safe Mode");
-                #if ENABLE_USB_DEBUG
-                printf("\r\n>>> [CMD ACK] SWITCHED TO SAFE MODE <<<\r\n");
-                #endif
+                if (state_machine_is_in_flight()) {
+                    telemetry_send_ascii_event(hal_timer_get_ms(), "SAFE BLOCKED: IN FLIGHT");
+                    #if ENABLE_USB_DEBUG
+                    printf("\r\n>>> [CMD NACK] SWITCH TO SAFE MODE BLOCKED: Rocket is in flight! <<<\r\n");
+                    #endif
+                } else if (state_machine_is_armed()) {
+                    telemetry_send_ascii_event(hal_timer_get_ms(), "SAFE BLOCKED: ARMED");
+                    #if ENABLE_USB_DEBUG
+                    printf("\r\n>>> [CMD NACK] SWITCH TO SAFE MODE BLOCKED: Rocket is ARMED. Send 'D' or 'DISARM' first! <<<\r\n");
+                    #endif
+                } else {
+                    if (state_machine_set_safe_mode()) {
+                        telemetry_send_ascii_event(hal_timer_get_ms(), "In safe Mode");
+                        #if ENABLE_USB_DEBUG
+                        printf("\r\n>>> [CMD ACK] SWITCHED TO SAFE MODE <<<\r\n");
+                        #endif
+                    }
+                }
                 break;
 
             case CMD_SET_ALTITUDE_REF:

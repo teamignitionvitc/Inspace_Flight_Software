@@ -13,21 +13,22 @@
 #define PIN_I2C_SCL          5
 #define I2C_BAUDRATE         100000 // 100 kHz (BNO055 clock-stretching safe)
 
-// UART0 Configuration (GNSS / GPS Receiver)
-// RP2040 Hardware: GP0 = UART0 TX -> GNSS RX, GP1 = UART0 RX -> GNSS TX, GP2 = PPS
-#define GPS_UART_INST        uart0
-#define PIN_GPS_TX           0      // Pico GP0 (UART0 TX) -> GNSS RX
-#define PIN_GPS_RX           1      // Pico GP1 (UART0 RX) -> GNSS TX
-#define PIN_GPS_PPS          2      // Pico GP2 -> GNSS PPS
-#define PIN_GPS_RST          15     // GNSS Reset pin (High for normal run)
-#define GPS_BAUDRATE         9600   // Default baud rate for NMEA GPS
-
-// UART1 Configuration (Dual-Pico Inter-Board Link to Power Stack Pico)
-// Schematic: GP8 = RX1_TX2, GP9 = TX1_RX2
-#define INTER_PICO_UART_INST uart1
-#define PIN_INTER_PICO_TX    8      // Pico GP8 (UART1 TX) -> Power Stack Pico RX
-#define PIN_INTER_PICO_RX    9      // Pico GP9 (UART1 RX) -> Power Stack Pico TX
+// UART0 Configuration: Dual-Pico Inter-Board Link to Power Stack Pico
+// Physical Wiring:
+//   Sensor Stack Pico GP0 (UART0 TX) -> Power Stack Pico GP5 (UART1 RX)
+//   Sensor Stack Pico GP1 (UART0 RX) -> Power Stack Pico GP4 (UART1 TX)
+#define INTER_PICO_UART_INST uart0
+#define PIN_INTER_PICO_TX    0      // Pico GP0 (UART0 TX) -> Power Stack Pico GP5 (RX)
+#define PIN_INTER_PICO_RX    1      // Pico GP1 (UART0 RX) -> Power Stack Pico GP4 (TX)
 #define INTER_PICO_BAUDRATE  115200 // High-speed inter-board bridge
+
+// Optional GNSS / GPS Receiver (Disabled by default)
+#define GPS_UART_INST        uart1
+#define PIN_GPS_TX           8
+#define PIN_GPS_RX           9
+#define PIN_GPS_PPS          2
+#define PIN_GPS_RST          15
+#define GPS_BAUDRATE         9600
 
 // Telemetry & Radio aliases (downlink/uplink via Inter-Pico UART to LoRa on Power Stack)
 #define DIRECT_LORA_MODULE   0      // LoRa is hosted on Power Stack Pico; 0 = route via inter-pico UART
@@ -47,7 +48,7 @@
 #define PIN_SD_SCK           10
 #define PIN_SD_MOSI          11
 #define PIN_SD_MISO          12
-#define PIN_SD_CS            19
+#define PIN_SD_CS            13
 
 // Actuator Pin Definitions (Reassigned from GP15/GP2/GP3 to avoid pin conflicts)
 #define PIN_PARACHUTE_SERVO  6      // Moved to GP6 (PWM3 A) so GP15 is dedicated to I2C1 SCL
