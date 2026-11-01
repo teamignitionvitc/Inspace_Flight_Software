@@ -59,11 +59,12 @@ Firmware for the **Power Stack Pico** running MicroPython. It provides bidirecti
 - **ARMED $\to$ SAFE**: Blocked! The rocket cannot be put into SAFE mode while ARMED. The operator must send `D` (DISARM) first, then `X` or `SAFE`.
 - **IN-FLIGHT Lockout**: Once launched (`POWERED_ASCENT`, `COAST`, `APOGEE`, `DESCENT`, `LANDED`), all ground telecommands to disarm or switch modes are strictly blocked.
 
-### 4. Parachute MOSFET Firing
-- When apogee or emergency abort occurs, the Sensor Stack Pico sends `$DEPLOY,1`.
-- The Power Stack Pico immediately drives GP15 HIGH to energize the recovery MOSFET.
-- An automatic **3.0-second safety cutoff** turns the MOSFET OFF automatically to protect the battery and wiring from continuous short circuits.
+### 4. Dual-MOSFET Parachute Deployment (Local GP2 + Remote Power Stack)
+- **Local Sensor Stack GP2**: Direct hardware gate drive to fire the local recovery pyrotechnic MOSFET on GP2 with an automated **3.0-second safety cutoff** (`RECOVERY_MOSFET_PULSE_DURATION_MS`).
+- **Remote Power Stack GP15**: When deployment triggers, the Sensor Stack transmits `$DEPLOY,1\r\n` over UART. The Power Stack Pico immediately energizes its local MOSFET gate (GP15) with an automated **3.0-second safety cutoff** (`MOSFET_MAX_ON_MS`).
+- Both MOSFETs safely cut power after 3 seconds to protect e-matches, pyro charges, and batteries from thermal runaway or continuous short circuit.
 
 ### 5. Automated Sensor Failover
 - Every 200ms (5 Hz), the Power Stack sends a `$PWR` packet containing battery voltage, current, BMP280 pressure/temp/altitude, and MPU6050 accel/gyro.
 - If the primary BMP390 or BNO055 on the Sensor Stack ever disconnects or fails, the flight software seamlessly switches to the Power Stack backup data without stalling flight estimation!
+
