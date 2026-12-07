@@ -65,3 +65,14 @@ I2C_ID      = 1
 PIN_I2C_SDA = 6   # GP6
 PIN_I2C_SCL = 7   # GP7
 I2C_FREQ    = 100000 # 100 kHz standard mode
+
+# =============================================================================
+# FLIGHT DATA CSV LOGGING CONFIGURATION
+# =============================================================================
+ENABLE_CSV_LOGGING    = True               # Set to True to enable onboard flight CSV logging
+LOG_FILENAME          = "flight_data.csv" # CSV output file in flash filesystem
+MAX_LOG_FILE_BYTES    = 500 * 1024         # 500 KB file cap (prevents disk overflow)
+MIN_FREE_DISK_BYTES   = 150 * 1024         # 150 KB reserve (stops logging if free space < 150KB)
+LOG_INTERVAL_MS       = 100                # 10 Hz sampling rate (100 ms)
+LOG_FLUSH_INTERVAL_MS = 1000               # 1 Hz disk flush (reduces flash writes & wear)
+

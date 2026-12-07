@@ -71,6 +71,14 @@ PIN_I2C_SDA      = get_cfg("PIN_I2C_SDA", 6)      # GP6
 PIN_I2C_SCL      = get_cfg("PIN_I2C_SCL", 7)      # GP7
 I2C_FREQ         = get_cfg("I2C_FREQ", 100000)    # 100 kHz standard mode
 
+# 6. Flight Data CSV Logging (Managed in config.py)
+ENABLE_CSV_LOGGING    = get_cfg("ENABLE_CSV_LOGGING", True)
+LOG_FILENAME          = get_cfg("LOG_FILENAME", "flight_data.csv")
+MAX_LOG_FILE_BYTES    = get_cfg("MAX_LOG_FILE_BYTES", 500 * 1024)
+MIN_FREE_DISK_BYTES   = get_cfg("MIN_FREE_DISK_BYTES", 150 * 1024)
+LOG_INTERVAL_MS       = get_cfg("LOG_INTERVAL_MS", 100)
+LOG_FLUSH_INTERVAL_MS = get_cfg("LOG_FLUSH_INTERVAL_MS", 1000)
+
 # Onboard LED indicator
 led = Pin(25, Pin.OUT)
 
@@ -255,7 +263,7 @@ except Exception:
     bmp280 = None
     mpu6050 = None
 
-# Global buffers and counters
+# Global buffers, locks, and counters
 sensor_rx_buf = bytearray()
 rx_sensor_bytes = 0
 tx_lora_bytes = 0
@@ -263,6 +271,31 @@ rx_lora_bytes = 0
 tx_lora_packets = 0
 
 uart_sensor_lock = _thread.allocate_lock()
+sensor_rx_lock = _thread.allocate_lock()
+
+# Shared telemetry cache for FlightLogger (Core 0 -> Core 1)
+latest_telem_tuple = None
+latest_telem_time = 0
+
+# 6. Flight Data CSV Logger
+flight_logger = None
+if ENABLE_CSV_LOGGING:
+    try:
+        from flight_logger import FlightLogger
+        flight_logger = FlightLogger(
+            filename=LOG_FILENAME,
+            max_file_bytes=MAX_LOG_FILE_BYTES,
+            min_free_disk_bytes=MIN_FREE_DISK_BYTES,
+            flush_interval_ms=LOG_FLUSH_INTERVAL_MS
+        )
+    except Exception as e:
+        print("[FlightLogger] Init error: %s" % e)
+        flight_logger = None
+
+if flight_logger:
+    print("  CSV Logger  : '%s' (Limit: %d KB, Reserve: %d KB)" % (
+        LOG_FILENAME, MAX_LOG_FILE_BYTES // 1024, MIN_FREE_DISK_BYTES // 1024
+    ))
 
 def send_to_sensor_stack(data):
     with uart_sensor_lock:
@@ -330,7 +363,7 @@ def service_sensor_stack_and_recovery():
       2. MOSFET 3.0s cutoff is strictly enforced.
       3. Inter-Pico UART never stalls or drops bytes.
     """
-    global rx_sensor_bytes, sensor_rx_buf
+    global rx_sensor_bytes, sensor_rx_buf, latest_telem_tuple, latest_telem_time
     recovery_mosfet.update()
 
     if uart_sensor.any():
@@ -351,6 +384,16 @@ def service_sensor_stack_and_recovery():
                 if len(sensor_rx_buf) > 400:
                     sensor_rx_buf = sensor_rx_buf[-300:]
                 sensor_rx_buf.extend(chunk)
+
+                # Extract latest telemetry packet for FlightLogger if present
+                if len(sensor_rx_buf) >= 100:
+                    try:
+                        up = struct.unpack('<IBBH22fBB2s', sensor_rx_buf[:100])
+                        if up[1] <= 8 and up[2] <= 15:
+                            latest_telem_tuple = up
+                            latest_telem_time = time.ticks_ms()
+                    except Exception:
+                        pass
 
 
 # =============================================================================
@@ -448,11 +491,12 @@ configure_e220()
 # =============================================================================
 
 def core1_worker():
-    """Core 1 handles ADC battery monitoring, backup sensors, and status heartbeat."""
+    """Core 1 handles ADC battery monitoring, backup sensors, CSV flight logging, and status heartbeat."""
     print("[Core 1] Background worker started on secondary CPU core!")
 
     heartbeat_time = time.ticks_ms()
     pwr_time = time.ticks_ms()
+    log_sample_time = time.ticks_ms()
 
     while True:
         now = time.ticks_ms()
@@ -488,15 +532,59 @@ def core1_worker():
             except Exception:
                 pass
 
+        # Periodic Flight Data CSV Logging (Core 1)
+        if flight_logger and ENABLE_CSV_LOGGING:
+            if time.ticks_diff(now, log_sample_time) >= LOG_INTERVAL_MS:
+                log_sample_time = now
+                vbat = read_battery_voltage()
+                curr = read_battery_current()
+                press, temp, alt = 0.0, 0.0, 0.0
+                ax, ay, az = 0.0, 0.0, 0.0
+                if bmp280 and bmp280.ok:
+                    try:
+                        press, temp, alt = bmp280.read()
+                    except Exception:
+                        pass
+                if mpu6050 and mpu6050.ok:
+                    try:
+                        ax, ay, az, _, _, _ = mpu6050.read()
+                    except Exception:
+                        pass
+
+                rec_active = recovery_mosfet.is_active
+
+                if latest_telem_tuple and time.ticks_diff(now, latest_telem_time) < 1500:
+                    up = latest_telem_tuple
+                    ts, state, flags, seq = up[0], up[1], up[2], up[3]
+                    alt_m, vel_ms, accel_z = up[4], up[5], up[6]
+                    roll_deg, pitch_deg, yaw_deg = up[7], up[8], up[9]
+                    press_val, temp_val = up[24], up[25]
+                    press_hpa = press_val / 100.0 if press_val > 1000.0 else press_val
+                    flight_logger.log_record(
+                        ts, state, STATE_NAMES.get(state, "STATE_%d" % state), bool(flags & 1),
+                        alt_m, vel_ms, accel_z, roll_deg, pitch_deg, yaw_deg,
+                        press_hpa, temp_val, vbat, curr, alt, rec_active
+                    )
+                else:
+                    flight_logger.log_record(
+                        now, 1, "PAD_IDLE", True,
+                        alt, 0.0, az, 0.0, 0.0, 0.0,
+                        press, temp, vbat, curr, alt, rec_active
+                    )
+
+            # Flush queued rows to flash (BYPASSED if recovery is actively firing)
+            flight_logger.flush(is_recovery_firing=recovery_mosfet.is_active)
+
         # 1 Hz Diagnostic Status
         if time.ticks_diff(now, heartbeat_time) >= 1000:
             heartbeat_time = now
             vbat_now = read_battery_voltage()
             aux_val = aux.value()
             mosfet_state = "FIRING" if recovery_mosfet.is_active else "IDLE"
-            print("[Power Stack 1Hz Status] Sensor RX: %dB | LoRa TX: %dB (%d pkts) | AUX: %s | VBat: %.2fV | MOSFET: %s" % (
+            log_status = flight_logger.get_status_str() if flight_logger else "DISABLED"
+            print("[Power Stack 1Hz Status] Sensor RX: %dB | LoRa TX: %dB (%d pkts) | AUX: %s | VBat: %.2fV | MOSFET: %s | Log: %s" % (
                 rx_sensor_bytes, tx_lora_bytes, tx_lora_packets,
-                "READY(1)" if aux_val == 1 else "BUSY(0)", vbat_now, mosfet_state
+                "READY(1)" if aux_val == 1 else "BUSY(0)", vbat_now, mosfet_state, log_status
             ))
 
         time.sleep_ms(10)
@@ -600,7 +688,9 @@ def core0_main():
                     recovery_mosfet.disarm()
                     with sensor_rx_lock:
                         sensor_rx_buf = bytearray()
-                    print(">>> [WIPE CMD] Force wiped Power Stack buffers & disarmed recovery pin.")
+                    if flight_logger:
+                        flight_logger.wipe()
+                    print(">>> [WIPE CMD] Force wiped Power Stack buffers, CSV flight log & disarmed recovery pin.")
 
                 # C. Forward remaining telecommands to Sensor Stack Pico
                 if len(cmd_chunk) > 0:

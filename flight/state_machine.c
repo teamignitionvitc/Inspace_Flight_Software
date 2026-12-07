@@ -70,16 +70,10 @@ bool state_machine_set_safe_mode(void) {
         #endif
         return false;
     }
-    if (system_armed) {
-        #if ENABLE_USB_DEBUG
-        printf("[FSM] BLOCKED: Rocket is ARMED! Disarm before switching to SAFE MODE.\r\n");
-        #endif
-        return false;
-    }
     current_state = STATE_SAFE;
     system_armed = false;
     #if ENABLE_USB_DEBUG
-    printf("[FSM] Switched to SAFE MODE (No flight logic running).\r\n");
+    printf("[FSM] Switched to SAFE MODE (Disarmed, flight triggers stopped).\r\n");
     #endif
     return true;
 }
@@ -92,9 +86,9 @@ bool state_machine_set_pad_mode(void) {
         return false;
     }
     current_state = STATE_PAD_IDLE;
-    system_armed = false;
+    system_armed = false; // Disarmed Pad mode by default
     #if ENABLE_USB_DEBUG
-    printf("[FSM] Switched to PAD MODE (Flight monitoring active).\r\n");
+    printf("[FSM] Switched to PAD MODE (Disarmed, flight monitoring active).\r\n");
     #endif
     return true;
 }
@@ -121,26 +115,19 @@ void state_machine_force_wipe_and_reset(void) {
 }
 
 bool state_machine_arm(void) {
-    if (current_state == STATE_SAFE) {
-        #if ENABLE_USB_DEBUG
-        printf("[FSM] BLOCKED: Cannot arm in SAFE MODE. Send 'm' or 'PAD' first.\r\n");
-        #endif
-        return false;
-    }
     if (state_machine_is_in_flight()) {
         #if ENABLE_USB_DEBUG
         printf("[FSM] BLOCKED: Cannot re-arm while in flight!\r\n");
         #endif
         return false;
     }
-    if (current_state == STATE_PAD_IDLE) {
-        system_armed = true;
-        #if ENABLE_USB_DEBUG
-        printf("[FSM] Rocket is ARMED and ready for launch.\r\n");
-        #endif
-        return true;
-    }
-    return false;
+    // Transition from SAFE to PAD_IDLE if needed, then arm
+    current_state = STATE_PAD_IDLE;
+    system_armed = true;
+    #if ENABLE_USB_DEBUG
+    printf("[FSM] Rocket is ARMED in PAD MODE and ready for launch.\r\n");
+    #endif
+    return true;
 }
 
 bool state_machine_disarm(void) {

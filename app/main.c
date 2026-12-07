@@ -146,10 +146,14 @@ static void process_commands(void) {
                     printf("\r\n>>> [CMD NACK] DISARM BLOCKED: Rocket is in flight! <<<\r\n");
                     #endif
                 } else {
+                    // If in SAFE mode, transition to disarmed PAD mode
+                    if (state_machine_get_state() == STATE_SAFE) {
+                        state_machine_set_pad_mode();
+                    }
                     state_machine_disarm();
-                    telemetry_send_ascii_event(hal_timer_get_ms(), "ACK: SYSTEM DISARMED");
+                    telemetry_send_ascii_event(hal_timer_get_ms(), "ACK: PAD MODE (DISARMED)");
                     #if ENABLE_USB_DEBUG
-                    printf("[CMD ACK] SYSTEM DISARMED\r\n");
+                    printf("[CMD ACK] SYSTEM DISARMED (PAD MODE)\r\n");
                     #endif
                 }
                 break;
@@ -179,11 +183,11 @@ static void process_commands(void) {
                 } else {
                     sensor_manager_calibrate_all();
                     kalman_init(0.0f);
-                    state_machine_set_pad_mode();
-                    state_machine_arm();
-                    telemetry_send_ascii_event(hal_timer_get_ms(), "ACK: PAD MODE (ARMED)");
+                    state_machine_set_pad_mode(); // Switches to PAD_IDLE, disarmed
+                    state_machine_disarm();
+                    telemetry_send_ascii_event(hal_timer_get_ms(), "ACK: PAD MODE (DISARMED)");
                     #if ENABLE_USB_DEBUG
-                    printf("\r\n>>> [CMD ACK] SWITCHED TO PAD MODE (All sensors calibrated, armed & ready) <<<\r\n");
+                    printf("\r\n>>> [CMD ACK] SWITCHED TO PAD MODE (DISARMED: All sensors calibrated) <<<\r\n");
                     #endif
                 }
                 break;
@@ -603,12 +607,9 @@ static void task_health_and_commands(void) {
             // Flash Green (Armed & Ready)
             if (led_toggle) rgb_led_set_color(0, 128, 0);
             else rgb_led_set_color(0, 0, 0);
-        } else if (!sensor_data.gps_ok) {
-            // Solid Yellow (Pad Idle - No GPS fix, degraded mode warning)
-            rgb_led_set_color(128, 64, 0);
         } else {
-            // Solid Green (Pad Idle - All OK & GPS Fixed)
-            rgb_led_set_color(0, 128, 0);
+            // Solid Blue (Pad Idle - Disarmed)
+            rgb_led_set_color(0, 0, 128);
         }
     } 
     else if (state == STATE_POWERED_ASCENT || state == STATE_COAST) {
