@@ -1,10 +1,12 @@
 #include "hal_uart.h"
 #include "config/board_config.h"
+#include "config/feature_config.h"
 #include "pico/stdlib.h"
 #include "hardware/uart.h"
 
 void hal_uart_init(void) {
-    // 1. Initialize UART0 (GNSS / GPS Receiver)
+    #if ENABLE_GPS
+    // 1. Initialize GPS UART (if enabled)
     uart_init(GPS_UART_INST, GPS_BAUDRATE);
     gpio_set_function(PIN_GPS_TX, GPIO_FUNC_UART);
     gpio_set_function(PIN_GPS_RX, GPIO_FUNC_UART);
@@ -12,6 +14,7 @@ void hal_uart_init(void) {
     uart_set_hw_flow(GPS_UART_INST, false, false);
     uart_set_format(GPS_UART_INST, 8, 1, UART_PARITY_NONE);
     uart_set_fifo_enabled(GPS_UART_INST, true);
+    #endif
 
     // 2. Initialize UART1 (Dual-Pico Inter-Board Bridge to Power Stack Pico)
     uart_init(INTER_PICO_UART_INST, INTER_PICO_BAUDRATE);

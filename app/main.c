@@ -44,6 +44,13 @@ void isr_hardfault(void) {
 // Task Declarations
 static void task_flight_critical(void);
 static void task_health_and_commands(void);
+
+#if ENABLE_STATE_RECOVERY
+static flight_state_t prev_saved_state = STATE_SAFE;
+static uint32_t last_recovery_save_ms = 0;
+static float max_observed_alt = 0.0f;
+#endif
+
 // Core 1 must update its heartbeat at least this often.
 // 5000ms gives plenty of margin to prevent false watchdog reboots
 #define CORE1_HEALTH_TIMEOUT_MS 5000
@@ -109,63 +116,96 @@ static void process_commands(void) {
 
         switch (cmd.type) {
             case CMD_ARM_SYSTEM:
-                if (state_machine_get_state() == STATE_SAFE) {
-                    telemetry_send_ascii_event(hal_timer_get_ms(), "BLOCKED: IN SAFE MODE");
+                if (state_machine_is_in_flight()) {
+                    telemetry_send_ascii_event(hal_timer_get_ms(), "NACK: IN FLIGHT");
                     #if ENABLE_USB_DEBUG
-                    printf("\r\n>>> [CMD NACK] Cannot ARM in Safe Mode. Send 'm' or 'PAD' first. <<<\r\n");
+                    printf("\r\n>>> [CMD NACK] Cannot ARM while rocket is in flight! <<<\r\n");
                     #endif
                 } else {
-                    // Re-zero altitude at launch pad upon arming
+                    // Transition to PAD_IDLE if in SAFE mode, then arm
+                    if (state_machine_get_state() == STATE_SAFE) {
+                        state_machine_set_pad_mode();
+                    }
                     sensor_manager_calibrate_altitude();
                     kalman_init(0.0f);
-                    state_machine_arm();
-                    telemetry_send_ascii_event(hal_timer_get_ms(), "SYSTEM ARMED (ALT ZEROED)");
-                    #if ENABLE_USB_DEBUG
-                    printf("\r\n>>> [CMD ACK] SYSTEM ARMED (Altitude zeroed to 0.00m, ready for launch) <<<\r\n");
-                    #endif
+                    if (state_machine_arm()) {
+                        telemetry_send_ascii_event(hal_timer_get_ms(), "ACK: SYSTEM ARMED");
+                        #if ENABLE_USB_DEBUG
+                        printf("\r\n>>> [CMD ACK] SYSTEM ARMED (Altitude zeroed to 0.00m, ready for launch) <<<\r\n");
+                        #endif
+                    } else {
+                        telemetry_send_ascii_event(hal_timer_get_ms(), "ACK: ALREADY ARMED");
+                    }
                 }
                 break;
                 
             case CMD_DISARM_SYSTEM:
-                state_machine_disarm();
-                telemetry_send_ascii_event(hal_timer_get_ms(), "SYSTEM DISARMED");
-                #if ENABLE_USB_DEBUG
-                printf("[CMD ACK] SYSTEM DISARMED\r\n");
-                #endif
+                if (state_machine_is_in_flight()) {
+                    telemetry_send_ascii_event(hal_timer_get_ms(), "NACK: IN FLIGHT");
+                    #if ENABLE_USB_DEBUG
+                    printf("\r\n>>> [CMD NACK] DISARM BLOCKED: Rocket is in flight! <<<\r\n");
+                    #endif
+                } else {
+                    // If in SAFE mode, transition to disarmed PAD mode
+                    if (state_machine_get_state() == STATE_SAFE) {
+                        state_machine_set_pad_mode();
+                    }
+                    state_machine_disarm();
+                    telemetry_send_ascii_event(hal_timer_get_ms(), "ACK: PAD MODE (DISARMED)");
+                    #if ENABLE_USB_DEBUG
+                    printf("[CMD ACK] SYSTEM DISARMED (PAD MODE)\r\n");
+                    #endif
+                }
                 break;
                 
             case CMD_SERVO_TEST:
-                // Only allow servo testing before launch (on pad or boot)
-                if (state_machine_get_state() == STATE_PAD_IDLE) {
-                    telemetry_send_ascii_event(hal_timer_get_ms(), "SERVO TEST STARTED");
+                // Deploy parachute via local recovery driver (also bursts to Power Stack)
+                if (!state_machine_is_in_flight()) {
+                    telemetry_send_ascii_event(hal_timer_get_ms(), "ACK: DEPLOY TRIGGERED");
                     recovery_deploy_parachute();
                     #if ENABLE_USB_DEBUG
-                    printf("[CMD ACK] SERVO TEST STARTED (Parachute deployed)\r\n");
+                    printf("[CMD ACK] DEPLOY TRIGGERED (Parachute deployed)\r\n");
                     #endif
                 } else {
-                    telemetry_send_ascii_event(hal_timer_get_ms(), "SERVO TEST BLOCKED (IN FLIGHT)");
+                    telemetry_send_ascii_event(hal_timer_get_ms(), "NACK: IN FLIGHT");
                     #if ENABLE_USB_DEBUG
-                    printf("[CMD NACK] SERVO TEST BLOCKED (Rocket not on pad)\r\n");
+                    printf("[CMD NACK] DEPLOY BLOCKED: Rocket in flight\r\n");
                     #endif
                 }
                 break;
                 
             case CMD_SWITCH_TO_PAD_MODE:
-                // Calibrate all sensors (Barometer, BNO055, MPU6050) and zero filters when entering pad mode
-                sensor_manager_calibrate_all();
-                state_machine_set_pad_mode();
-                telemetry_send_ascii_event(hal_timer_get_ms(), "PAD MODE (SENSORS ZEROED)");
-                #if ENABLE_USB_DEBUG
-                printf("\r\n>>> [CMD ACK] SWITCHED TO PAD MODE (All sensors calibrated, flight loop active) <<<\r\n");
-                #endif
+                if (state_machine_is_in_flight()) {
+                    telemetry_send_ascii_event(hal_timer_get_ms(), "NACK: IN FLIGHT");
+                    #if ENABLE_USB_DEBUG
+                    printf("\r\n>>> [CMD NACK] SWITCH TO PAD MODE BLOCKED: Rocket is in flight! <<<\r\n");
+                    #endif
+                } else {
+                    sensor_manager_calibrate_all();
+                    kalman_init(0.0f);
+                    state_machine_set_pad_mode(); // Switches to PAD_IDLE, disarmed
+                    state_machine_disarm();
+                    telemetry_send_ascii_event(hal_timer_get_ms(), "ACK: PAD MODE (DISARMED)");
+                    #if ENABLE_USB_DEBUG
+                    printf("\r\n>>> [CMD ACK] SWITCHED TO PAD MODE (DISARMED: All sensors calibrated) <<<\r\n");
+                    #endif
+                }
                 break;
 
             case CMD_SWITCH_TO_SAFE_MODE:
-                state_machine_set_safe_mode();
-                telemetry_send_ascii_event(hal_timer_get_ms(), "In safe Mode");
-                #if ENABLE_USB_DEBUG
-                printf("\r\n>>> [CMD ACK] SWITCHED TO SAFE MODE <<<\r\n");
-                #endif
+                if (state_machine_is_in_flight()) {
+                    telemetry_send_ascii_event(hal_timer_get_ms(), "NACK: IN FLIGHT");
+                    #if ENABLE_USB_DEBUG
+                    printf("\r\n>>> [CMD NACK] SWITCH TO SAFE MODE BLOCKED: Rocket is in flight! <<<\r\n");
+                    #endif
+                } else {
+                    state_machine_disarm();
+                    state_machine_set_safe_mode();
+                    telemetry_send_ascii_event(hal_timer_get_ms(), "ACK: SAFE MODE (DISARMED)");
+                    #if ENABLE_USB_DEBUG
+                    printf("\r\n>>> [CMD ACK] SWITCHED TO SAFE MODE (Disarmed) <<<\r\n");
+                    #endif
+                }
                 break;
 
             case CMD_SET_ALTITUDE_REF:
@@ -190,7 +230,17 @@ static void process_commands(void) {
                 #if ENABLE_STATE_RECOVERY
                 state_recovery_wipe();
                 #endif
-                state_machine_set_safe_mode();
+
+                // Unconditionally force wipe state machine, disarm, and reset actuator states
+                state_machine_force_wipe_and_reset();
+
+                // Reset flight estimators and altitude ground baseline
+                sensor_manager_calibrate_all();
+                kalman_init(0.0f);
+                max_observed_alt = 0.0f;
+                last_recovery_save_ms = 0;
+                prev_saved_state = STATE_SAFE;
+
                 // Visual confirmation: All 3 LEDs flash 3 times
                 for (int k = 0; k < 3; k++) {
                     debug_led_set(true, true, true);
@@ -201,7 +251,7 @@ static void process_commands(void) {
                 rgb_led_set_color(0, 255, 255); // Return to Safe Mode (Cyan)
                 telemetry_send_ascii_event(hal_timer_get_ms(), "CACHE WIPED: CLEAN START");
                 #if ENABLE_USB_DEBUG
-                printf("\r\n>>> [CMD ACK] FLIGHT CACHE WIPED. SYSTEM RESTARTED FROM BEGINNING (SAFE MODE). <<<\r\n");
+                printf("\r\n>>> [CMD ACK] FLIGHT CACHE & STATE RECOVERY UNCONDITIONALLY WIPED. CLEAN START (SAFE MODE). <<<\r\n");
                 #endif
                 break;
 
@@ -313,18 +363,16 @@ static void task_flight_critical(void) {
     buzzer_update(cur_state, state_machine_is_armed(), now);
     #endif
 
-    // SAFE MODE: No flight logic, orientation estimation, or Kalman filter is running.
-    // Transmit periodic "In safe Mode" telemetry event every 1 second over LoRa
+    // Update recovery actuators and enforce MOSFET safety cutoff
+    recovery_update(now);
+
+    // SAFE MODE: Transmit periodic "In safe Mode" status event every 1 second over LoRa
     if (cur_state == STATE_SAFE) {
         static uint32_t last_safe_msg = 0;
         if (now - last_safe_msg >= 1000) {
             last_safe_msg = now;
             telemetry_send_ascii_event(now, "In safe Mode");
         }
-
-        // Keep command receiver active at 100Hz
-        process_commands();
-        return;
     }
 
     // 1. Fetch updated data from sensor manager (BMP390, BNO055, MPU6050, DS3231, GPS)
@@ -458,7 +506,7 @@ static void task_flight_critical(void) {
     // Telemetry rate: 1 Hz (every 100 loops of 10ms) on pad/idle to keep RF airtime >70% clear for uplink commands;
     // 4 Hz (every 25 loops) during active flight phases.
     flight_state_t cur_fsm_state = state_machine_get_state();
-    uint32_t lora_tx_interval = (cur_fsm_state == STATE_BOOT || cur_fsm_state == STATE_PAD_IDLE) ? 100 : 25;
+    uint32_t lora_tx_interval = (cur_fsm_state == STATE_BOOT || cur_fsm_state == STATE_PAD_IDLE || cur_fsm_state == STATE_SAFE || cur_fsm_state == STATE_LANDED) ? 100 : 25;
 
     static uint32_t telemetry_counter = 0;
     telemetry_counter++;
@@ -484,10 +532,6 @@ static void task_flight_critical(void) {
 
 
     #if ENABLE_STATE_RECOVERY
-    static flight_state_t prev_saved_state = STATE_SAFE;
-    static uint32_t last_recovery_save_ms = 0;
-    static float max_observed_alt = 0.0f;
-
     float cur_alt = packet.altitude;
     if (cur_alt > max_observed_alt) {
         max_observed_alt = cur_alt;
@@ -563,12 +607,9 @@ static void task_health_and_commands(void) {
             // Flash Green (Armed & Ready)
             if (led_toggle) rgb_led_set_color(0, 128, 0);
             else rgb_led_set_color(0, 0, 0);
-        } else if (!sensor_data.gps_ok) {
-            // Solid Yellow (Pad Idle - No GPS fix, degraded mode warning)
-            rgb_led_set_color(128, 64, 0);
         } else {
-            // Solid Green (Pad Idle - All OK & GPS Fixed)
-            rgb_led_set_color(0, 128, 0);
+            // Solid Blue (Pad Idle - Disarmed)
+            rgb_led_set_color(0, 0, 128);
         }
     } 
     else if (state == STATE_POWERED_ASCENT || state == STATE_COAST) {
@@ -694,29 +735,26 @@ int main(void) {
 
         telemetry_send_ascii_event(hal_timer_get_ms(), "POWER RESET: FLIGHT RESUMED");
     } else {
-        // Standard pre-flight boot sequence
+        // Standard pre-flight boot sequence: Start ARMED & READY
         sensors_ok = sensor_manager_init();
         if (sensors_ok) {
-            sensor_data_t init_data;
-            sensor_manager_update(&init_data);
-            if (init_data.bmp390_ok) {
-                start_alt = init_data.bmp390.altitude;
-            }
+            sensor_manager_calibrate_altitude();
         }
-        state_machine_init();
-        rgb_led_set_color(0, 255, 255); // Solid Cyan light glowing in Safe Mode
+        state_machine_init(); // Begins in STATE_PAD_IDLE with armed=true
+        rgb_led_set_color(0, 128, 0); // Solid Green: Armed & Ready
+        telemetry_send_ascii_event(hal_timer_get_ms(), "ROCKET ARMED (LAUNCH READY)");
     }
 
     // 6. Initialize Kalman and Madgwick filter parameters
-    kalman_init(start_alt);
+    kalman_init(0.0f);
     madgwick_init(100.0f, 0.1f);
     
     if (sensors_ok) {
-        printf("[System] All sensors initialized successfully.\n");
+        printf("[System] All sensors initialized and zeroed successfully.\n");
     } else {
         printf("[System] WARNING: Some sensors failed initialization. Running in degraded mode.\n");
     }
-    printf("[System] System is in SAFE MODE. Telecommands active. Send 'm' or 'PAD' to switch to Pad Mode.\r\n");
+    printf("[System] ROCKET ARMED & READY ON BOOT. Telecommands active in duplex.\r\n");
     printf("[System] Core 0 task scheduler starting...\n");
 
     

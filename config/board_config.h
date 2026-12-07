@@ -13,21 +13,22 @@
 #define PIN_I2C_SCL          5
 #define I2C_BAUDRATE         100000 // 100 kHz (BNO055 clock-stretching safe)
 
-// UART0 Configuration (GNSS / GPS Receiver)
-// RP2040 Hardware: GP0 = UART0 TX -> GNSS RX, GP1 = UART0 RX -> GNSS TX, GP2 = PPS
-#define GPS_UART_INST        uart0
-#define PIN_GPS_TX           0      // Pico GP0 (UART0 TX) -> GNSS RX
-#define PIN_GPS_RX           1      // Pico GP1 (UART0 RX) -> GNSS TX
-#define PIN_GPS_PPS          2      // Pico GP2 -> GNSS PPS
-#define PIN_GPS_RST          15     // GNSS Reset pin (High for normal run)
-#define GPS_BAUDRATE         9600   // Default baud rate for NMEA GPS
-
-// UART1 Configuration (Dual-Pico Inter-Board Link to Power Stack Pico)
-// Schematic: GP8 = RX1_TX2, GP9 = TX1_RX2
+// UART1 Configuration: Dual-Pico Inter-Board Link to Power Stack Pico
+// Physical Wiring:
+//   Sensor Stack Pico GP8 (UART1 TX) -> Power Stack Pico GP5 (UART1 RX)
+//   Sensor Stack Pico GP9 (UART1 RX) -> Power Stack Pico GP4 (UART1 TX)
 #define INTER_PICO_UART_INST uart1
-#define PIN_INTER_PICO_TX    8      // Pico GP8 (UART1 TX) -> Power Stack Pico RX
-#define PIN_INTER_PICO_RX    9      // Pico GP9 (UART1 RX) -> Power Stack Pico TX
+#define PIN_INTER_PICO_TX    8      // Pico GP8 (UART1 TX) -> Power Stack Pico GP5 (RX)
+#define PIN_INTER_PICO_RX    9      // Pico GP9 (UART1 RX) -> Power Stack Pico GP4 (TX)
 #define INTER_PICO_BAUDRATE  115200 // High-speed inter-board bridge
+
+// Optional GNSS / GPS Receiver (Disabled by default)
+#define GPS_UART_INST        uart0
+#define PIN_GPS_TX           0
+#define PIN_GPS_RX           1
+#define PIN_GPS_PPS          7
+#define PIN_GPS_RST          14
+#define GPS_BAUDRATE         9600
 
 // Telemetry & Radio aliases (downlink/uplink via Inter-Pico UART to LoRa on Power Stack)
 #define DIRECT_LORA_MODULE   0      // LoRa is hosted on Power Stack Pico; 0 = route via inter-pico UART
@@ -37,9 +38,8 @@
 #define LORA_BAUDRATE        INTER_PICO_BAUDRATE
 #define PIN_LORA_M0          7
 #define PIN_LORA_M1          13
-#define PIN_LORA_AUX         3      // Unused alias when DIRECT_LORA_MODULE is 0
+#define PIN_LORA_AUX         25     // Unused alias when DIRECT_LORA_MODULE is 0
 #define PIN_BUZZER           14     // Acoustic State & Locator Buzzer (GP14, PWM Slice 7 Channel A)
-
 
 // SPI1 Configuration (SD Card Module)
 // GP10 = SPI1 SCK, GP11 = SPI1 TX (MOSI), GP12 = SPI1 RX (MISO), GP13 = CS
@@ -47,12 +47,13 @@
 #define PIN_SD_SCK           10
 #define PIN_SD_MOSI          11
 #define PIN_SD_MISO          12
-#define PIN_SD_CS            19
+#define PIN_SD_CS            13
 
-// Actuator Pin Definitions (Reassigned from GP15/GP2/GP3 to avoid pin conflicts)
-#define PIN_PARACHUTE_SERVO  6      // Moved to GP6 (PWM3 A) so GP15 is dedicated to I2C1 SCL
+// Actuator Pin Definitions
+#define PIN_RECOVERY_MOSFET  3      // Recovery Parachute Trigger (GP3, Active HIGH)
+#define PIN_PARACHUTE_SERVO  6      // Parachute Servo on GP6 (PWM3 A)
 #define PIN_TVC_SERVO_1      18     // Moved to GP18
-#define PIN_TVC_SERVO_2      20     // Moved to GP20 so GP19 is dedicated to SD_CS
+#define PIN_TVC_SERVO_2      20     // Moved to GP20
 
 // Onboard / Debug LED Definitions
 #define PIN_STATUS_LED       16     // WS2812 PIO Status LED (GP16)

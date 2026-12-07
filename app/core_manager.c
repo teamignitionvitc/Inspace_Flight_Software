@@ -9,6 +9,7 @@
 #include "pico/stdlib.h"
 #include "pico/multicore.h"
 #include "drivers/actuators/rgb_led.h"
+#include "middleware/sensor_manager.h"
 #include <string.h>
 #include <stdio.h>
 
@@ -58,7 +59,10 @@ bool parse_command_str(const char *str, command_t *cmd) {
         cmd->type = CMD_DISARM_SYSTEM;
         return true;
     }
-    if (strcmp(buf, "T") == 0 || strcmp(buf, "SERVO") == 0 || strcmp(buf, "SERVO_TEST") == 0 || strcmp(buf, "TEST") == 0) {
+    if (strcmp(buf, "T") == 0 || strcmp(buf, "SERVO") == 0 || strcmp(buf, "SERVO_TEST") == 0 || 
+        strcmp(buf, "TEST") == 0 || strcmp(buf, "DEPLOY") == 0 || strcmp(buf, "REC") == 0 ||
+        strcmp(buf, "F") == 0 || strcmp(buf, "FIRE") == 0 || strcmp(buf, "RECOVERY") == 0 || 
+        strcmp(buf, "CHUTE") == 0) {
         cmd->type = CMD_SERVO_TEST;
         return true;
     }
@@ -108,11 +112,19 @@ static void core1_entry(void) {
     logger_init();
     #endif
     telemetry_init();
+
+    // Transmit an immediate boot beacon to Power Stack via Inter-Pico UART
+    #if ENABLE_LORA
+    const char *boot_beacon = "$S,0,SYSTEM_ONLINE_ARMED\r\n";
+    hal_uart_write(LORA_UART_INST, (const uint8_t*)boot_beacon, 26);
+    printf("[Core 1] Inter-Pico link online (UART1 on GP%d TX). Sent boot beacon.\r\n", PIN_INTER_PICO_TX);
+    #endif
     
     // Command reception buffer
     static char cmd_buf[32];
     static size_t cmd_len = 0;
     static uint32_t last_char_time = 0;
+    static uint32_t last_tx_log_time = 0;
 
     while (true) {
         uint32_t now = to_ms_since_boot(get_absolute_time());
@@ -135,6 +147,7 @@ static void core1_entry(void) {
                 }
                 #endif
                 hal_uart_write(LORA_UART_INST, (const uint8_t*)evt_buf, evt_len);
+                printf("[Core 1] Event downlinked to Power Stack: %s\r\n", evt.message);
                 #endif
             }
             core1_heartbeat_ms = to_ms_since_boot(get_absolute_time());
@@ -146,6 +159,11 @@ static void core1_entry(void) {
             // Transmit binary packet over LoRa (telemetry_send checks AUX pin)
             #if ENABLE_LORA
             telemetry_send(&packet);
+            if (now - last_tx_log_time >= 1000) {
+                last_tx_log_time = now;
+                printf("[Core 1 Inter-Pico TX] Transmitted 100B telemetry #%u on GP%d to Power Stack\r\n",
+                       packet.seq, PIN_INTER_PICO_TX);
+            }
             #endif
             core1_heartbeat_ms = to_ms_since_boot(get_absolute_time());
 
@@ -167,10 +185,14 @@ static void core1_entry(void) {
             if (c == '\r' || c == '\n' || c == ';') {
                 if (cmd_len > 0) {
                     cmd_buf[cmd_len] = '\0';
-                    command_t cmd = { CMD_NONE, 0 };
-                    if (parse_command_str(cmd_buf, &cmd)) {
-                        lora_cmd_exec_count++;
-                        ipc_send_command(&cmd);
+                    if (strncmp(cmd_buf, "$PWR", 4) == 0 || strncmp(cmd_buf, "$pwr", 4) == 0) {
+                        sensor_manager_ingest_power_packet(cmd_buf);
+                    } else {
+                        command_t cmd = { CMD_NONE, 0 };
+                        if (parse_command_str(cmd_buf, &cmd)) {
+                            lora_cmd_exec_count++;
+                            ipc_send_command(&cmd);
+                        }
                     }
                     cmd_len = 0;
                 }
@@ -190,10 +212,14 @@ static void core1_entry(void) {
             uint32_t elapsed = to_ms_since_boot(get_absolute_time()) - last_char_time;
             if (elapsed >= 80) {
                 cmd_buf[cmd_len] = '\0';
-                command_t cmd = { CMD_NONE, 0 };
-                if (parse_command_str(cmd_buf, &cmd)) {
-                    lora_cmd_exec_count++;
-                    ipc_send_command(&cmd);
+                if (strncmp(cmd_buf, "$PWR", 4) == 0 || strncmp(cmd_buf, "$pwr", 4) == 0) {
+                    sensor_manager_ingest_power_packet(cmd_buf);
+                } else {
+                    command_t cmd = { CMD_NONE, 0 };
+                    if (parse_command_str(cmd_buf, &cmd)) {
+                        lora_cmd_exec_count++;
+                        ipc_send_command(&cmd);
+                    }
                 }
                 cmd_len = 0;
             }

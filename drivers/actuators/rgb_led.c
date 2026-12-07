@@ -8,29 +8,39 @@ static PIO pio_inst = pio0;
 static uint sm_inst = 0;
 
 void rgb_led_init(void) {
-    // 1. Initialize discrete debug LEDs on GPIO 27 (Red), 28 (Green), 29 (Blue)
+    #ifdef PIN_LED_RED
+    // 1. Initialize discrete debug LEDs (if defined)
     gpio_init(PIN_LED_RED);
     gpio_set_dir(PIN_LED_RED, GPIO_OUT);
     gpio_put(PIN_LED_RED, 0);
 
+    #ifdef PIN_LED_GREEN
     gpio_init(PIN_LED_GREEN);
     gpio_set_dir(PIN_LED_GREEN, GPIO_OUT);
     gpio_put(PIN_LED_GREEN, 0);
+    #endif
 
+    #ifdef PIN_LED_BLUE
     gpio_init(PIN_LED_BLUE);
     gpio_set_dir(PIN_LED_BLUE, GPIO_OUT);
     gpio_put(PIN_LED_BLUE, 0);
+    #endif
 
     // Visual power-on self-test: Red -> Green -> Blue quick sweep
     gpio_put(PIN_LED_RED, 1);
     sleep_ms(150);
     gpio_put(PIN_LED_RED, 0);
+    #ifdef PIN_LED_GREEN
     gpio_put(PIN_LED_GREEN, 1);
     sleep_ms(150);
     gpio_put(PIN_LED_GREEN, 0);
+    #endif
+    #ifdef PIN_LED_BLUE
     gpio_put(PIN_LED_BLUE, 1);
     sleep_ms(150);
     gpio_put(PIN_LED_BLUE, 0);
+    #endif
+    #endif
 
     // 2. Find an offset where we can load the program in pio0
     uint offset = pio_add_program(pio_inst, &ws2812_program);
@@ -68,10 +78,16 @@ void rgb_led_init(void) {
 }
 
 void rgb_led_set_color(uint8_t r, uint8_t g, uint8_t b) {
-    // 1. Update discrete debug LEDs (Active HIGH: turn ON if color value > 0)
+    #ifdef PIN_LED_RED
+    // 1. Update discrete debug LEDs (if defined)
     gpio_put(PIN_LED_RED,   (r > 0) ? 1 : 0);
+    #ifdef PIN_LED_GREEN
     gpio_put(PIN_LED_GREEN, (g > 0) ? 1 : 0);
+    #endif
+    #ifdef PIN_LED_BLUE
     gpio_put(PIN_LED_BLUE,  (b > 0) ? 1 : 0);
+    #endif
+    #endif
 
     // 2. WS2812 expects GRB format, shifted to the MSB of the 32-bit FIFO
     uint32_t val = ((uint32_t)g << 24) | ((uint32_t)r << 16) | ((uint32_t)b << 8);
@@ -81,19 +97,35 @@ void rgb_led_set_color(uint8_t r, uint8_t g, uint8_t b) {
 }
 
 void debug_led_set(bool red, bool green, bool blue) {
+    #ifdef PIN_LED_RED
     gpio_put(PIN_LED_RED,   red ? 1 : 0);
+    #ifdef PIN_LED_GREEN
     gpio_put(PIN_LED_GREEN, green ? 1 : 0);
+    #endif
+    #ifdef PIN_LED_BLUE
     gpio_put(PIN_LED_BLUE,  blue ? 1 : 0);
+    #endif
+    #endif
+    (void)red; (void)green; (void)blue;
 }
 
 void debug_led_red(bool on) {
+    #ifdef PIN_LED_RED
     gpio_put(PIN_LED_RED, on ? 1 : 0);
+    #endif
+    (void)on;
 }
 
 void debug_led_green(bool on) {
+    #ifdef PIN_LED_GREEN
     gpio_put(PIN_LED_GREEN, on ? 1 : 0);
+    #endif
+    (void)on;
 }
 
 void debug_led_blue(bool on) {
+    #ifdef PIN_LED_BLUE
     gpio_put(PIN_LED_BLUE, on ? 1 : 0);
+    #endif
+    (void)on;
 }

@@ -36,6 +36,11 @@ static float mpu_gx_offset = 0.0f;
 static float mpu_gy_offset = 0.0f;
 static float mpu_gz_offset = 0.0f;
 
+// Power Stack backup telemetry & failover state
+static power_stack_data_t power_stack_data = { 0 };
+static bool bmp_failover_active = false;
+static bool bno_failover_active = false;
+
 // Maximum GPS UART bytes to process per 100Hz tick
 // Prevents unbounded while-loop from stalling the flight task
 #define GPS_MAX_BYTES_PER_TICK 64
@@ -529,6 +534,88 @@ void sensor_manager_update(sensor_data_t *data) {
     #else
     data->gps_ok = false;
     #endif
+    // 6. Automated Failover from Power Stack Backup Sensors
+    bool pwr_fresh = (power_stack_data.valid && (hal_timer_get_ms() - power_stack_data.last_received_ms <= 2000));
+
+    // A. Barometer Failover: If BMP390 is down, use Power Stack BMP280
+    if (!data->bmp390_ok && pwr_fresh && power_stack_data.bmp280_pressure > 30000.0f) {
+        data->bmp390.pressure = power_stack_data.bmp280_pressure;
+        data->bmp390.temperature = power_stack_data.bmp280_temp;
+        data->bmp390.altitude = power_stack_data.bmp280_altitude - ground_alt_ref;
+        data->alt_ground_ref = ground_alt_ref;
+        data->bmp390_ok = true; // Seamless failover
+        bmp_failover_active = true;
+        data->sensor_status_flags |= (1 << 0);
+    } else {
+        bmp_failover_active = false;
+    }
+
+    // B. IMU Failover: If BNO055 is down, use Power Stack MPU6050
+    if (!data->bno055_ok && pwr_fresh) {
+        data->mpu6050.accel_x = power_stack_data.mpu_ax;
+        data->mpu6050.accel_y = power_stack_data.mpu_ay;
+        data->mpu6050.accel_z = power_stack_data.mpu_az;
+        data->mpu6050.gyro_x  = power_stack_data.mpu_gx;
+        data->mpu6050.gyro_y  = power_stack_data.mpu_gy;
+        data->mpu6050.gyro_z  = power_stack_data.mpu_gz;
+        data->mpu6050_ok = true;
+        bno_failover_active = true;
+        data->sensor_status_flags |= (1 << 2);
+    } else {
+        bno_failover_active = false;
+    }
+}
+
+void sensor_manager_ingest_power_packet(const char *packet_str) {
+    if (!packet_str) return;
+    float vbat = 0.0f, curr = 0.0f;
+    float ax = 0.0f, ay = 0.0f, az = 0.0f;
+    float gx = 0.0f, gy = 0.0f, gz = 0.0f;
+    float press = 0.0f, temp = 0.0f, alt = 0.0f;
+
+    const char *p = packet_str;
+    if (strncmp(p, "$PWR,", 5) == 0 || strncmp(p, "$pwr,", 5) == 0) {
+        p += 5;
+    }
+    int matched = sscanf(p, "%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f",
+                         &vbat, &curr, &ax, &ay, &az, &gx, &gy, &gz, &press, &temp, &alt);
+    if (matched >= 2) {
+        power_stack_data.battery_voltage = vbat;
+        power_stack_data.battery_current = curr;
+        if (matched >= 8) {
+            power_stack_data.mpu_ax = ax;
+            power_stack_data.mpu_ay = ay;
+            power_stack_data.mpu_az = az;
+            power_stack_data.mpu_gx = gx;
+            power_stack_data.mpu_gy = gy;
+            power_stack_data.mpu_gz = gz;
+        }
+        if (matched >= 11) {
+            power_stack_data.bmp280_pressure = press;
+            power_stack_data.bmp280_temp = temp;
+            power_stack_data.bmp280_altitude = alt;
+        }
+        power_stack_data.last_received_ms = hal_timer_get_ms();
+        power_stack_data.valid = true;
+    }
+}
+
+bool sensor_manager_get_power_stack_data(power_stack_data_t *out_pwr) {
+    if (!out_pwr) return false;
+    *out_pwr = power_stack_data;
+    if (!power_stack_data.valid) return false;
+    if (hal_timer_get_ms() - power_stack_data.last_received_ms > 2000) {
+        return false;
+    }
+    return true;
+}
+
+bool sensor_manager_is_bmp_failover_active(void) {
+    return bmp_failover_active;
+}
+
+bool sensor_manager_is_bno_failover_active(void) {
+    return bno_failover_active;
 }
 
 bool sensor_manager_is_safe_mode(void) {

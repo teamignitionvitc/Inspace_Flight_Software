@@ -38,6 +38,23 @@ typedef struct {
     uint8_t sensor_status_flags; // Bitfield of healthy sensors
 } sensor_data_t;
 
+// Power Stack Telemetry and Backup Sensor Data
+typedef struct {
+    float battery_voltage;
+    float battery_current;
+    float mpu_ax;
+    float mpu_ay;
+    float mpu_az;
+    float mpu_gx;
+    float mpu_gy;
+    float mpu_gz;
+    float bmp280_pressure;
+    float bmp280_temp;
+    float bmp280_altitude;
+    uint32_t last_received_ms;
+    bool valid;
+} power_stack_data_t;
+
 bool sensor_manager_init(void);
 bool sensor_manager_init_recovered(float restored_ground_ref);
 void sensor_manager_update(sensor_data_t *data);
@@ -47,6 +64,10 @@ void sensor_manager_set_ground_ref(float ref);
 float sensor_manager_get_ground_ref(void);
 void sensor_manager_run_deferred_recovery(void); // Call from 1Hz health task only
 
+void sensor_manager_ingest_power_packet(const char *packet_str);
+bool sensor_manager_get_power_stack_data(power_stack_data_t *out_pwr);
+bool sensor_manager_is_bmp_failover_active(void);
+bool sensor_manager_is_bno_failover_active(void);
 bool sensor_manager_is_safe_mode(void);
 
 #endif // SENSOR_MANAGER_H

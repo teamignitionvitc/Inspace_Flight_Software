@@ -16,13 +16,14 @@
 #define APOGEE_CONSECUTIVE_SAMPLES    3       // Consecutive samples required (30ms at 100Hz)
 
 // Landing Detection (Touchdown Confirmation)
-#define LANDED_ALTITUDE_WINDOW_M     2.0f   // Altitude must return close to starting level (+/- 2.0m from launch pad baseline)
+#define LANDED_ALTITUDE_WINDOW_M     0.7f   // Altitude must return close to starting level (+/- 2.0m from launch pad baseline)
 #define LANDED_ALTITUDE_THRESHOLD_M  LANDED_ALTITUDE_WINDOW_M // Alias for backward compatibility
 #define LANDED_VELOCITY_THRESHOLD_MS 0.3f   // Max vertical velocity (m/s) indicating stationary rocket on ground
 #define LANDED_CONSECUTIVE_SAMPLES   300    // Must remain steady at ground level for 300 samples (3.0 full seconds at 100Hz)
 
 // Recovery Safety Features
-#define RECOVERY_DEPLOY_DELAY_MS   500     // 500ms delay after apogee detection before deployment
+#define RECOVERY_DEPLOY_DELAY_MS   0       // 0ms delay: Deploy immediately as soon as apogee is detected
+#define RECOVERY_PULSE_DURATION_MS 7000    // Recovery trigger pulse duration (3.0s auto cutoff on GP3)
 #define RECOVERY_SAFETY_TIMEOUT_S  30      // Force deployment 30s after drop/launch detection
 #define RECOVERY_MIN_ALTITUDE_M    2.5f    // Minimum relative altitude to permit deployment (must exceed 2.5m)
 

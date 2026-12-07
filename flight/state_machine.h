@@ -27,6 +27,7 @@ bool state_machine_is_armed(void);
 bool state_machine_is_in_flight(void);
 bool state_machine_set_safe_mode(void);
 bool state_machine_set_pad_mode(void);
+void state_machine_force_wipe_and_reset(void);
 void state_machine_restore(flight_state_t state, bool armed, bool apogee, bool deployed);
 bool state_machine_is_parachute_deployed(void);
 
